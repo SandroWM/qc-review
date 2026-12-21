@@ -425,7 +425,8 @@ function showScreeningResult(stats){
 function modesForRole(role){
   // Entscheidungen + Cockpit + Check-in sind admin-only (Sandro) — VAs sehen nur ihre Review-Queue.
   // Reihenfolge = Sandro 2026-07-23: Cockpit ist Startansicht, dann Entscheidungen, Review, Spot-Check.
-  if (role==="admin") return [["cockpit","Cockpit"],["dz","Entscheidungen"],["checkin","Check-in"],["tablet","Tablet"],["tablet2","Tablet neu"],["review","Review"],["spotcheck","Spot-Check"]];
+  // Claude Live (2026-12-21) direkt hinter dem Cockpit: Ergebnisse + laufende Aufgaben der Claude-Chats.
+  if (role==="admin") return [["cockpit","Cockpit"],["live","Claude Live"],["dz","Entscheidungen"],["checkin","Check-in"],["tablet","Tablet"],["tablet2","Tablet neu"],["review","Review"],["spotcheck","Spot-Check"]];
   return [["review","Review"]];
 }
 function startApp(){
@@ -513,7 +514,7 @@ async function doLogin(e){
 /* ---------- Tastatur (A/R, 1-5 Sterne, Enter = weiter) ---------- */
 function onKey(e){
   if ($("app-view").hidden) return;
-  if (state.mode === "dz" || state.mode === "cockpit" || state.mode === "checkin" || state.mode === "tablet" || state.mode === "tablet2") return;   // A/R/Enter nur im QC-Workspace
+  if (["dz","cockpit","checkin","tablet","tablet2","live"].indexOf(state.mode) >= 0) return;   // A/R/Enter nur im QC-Workspace
   const tag = (e.target && e.target.tagName || "").toLowerCase();
   if (tag === "textarea" || tag === "input" || tag === "select") return;
   const k = e.key.toLowerCase();

@@ -121,6 +121,10 @@
 
   <div id="screening-done" class="screening-done" hidden></div>
 
+  <!-- Entscheidungs-Journal (admin-only; live.js: Claude fuellt Ziel/Annahmen/Rechnung/Erfolgskriterium/Rueckblick aus,
+       Sandro bestaetigt nur) — steht im Reiter "Entscheidungen" ueber der Entscheidungszentrale -->
+  <section id="ej-view" class="ej-wrap" hidden></section>
+
   <!-- Entscheidungszentrale (admin-only; dz.js baut die Inhalte per DOM) -->
   <section id="dz-view" class="dz-wrap" hidden></section>
 
@@ -134,6 +138,10 @@
   <!-- Tablet-Tracker, neue Ansicht zum Vergleichen (admin-only; t2.js: Business-Timer, Workout A/B, Deckel,
        Woche 21 h, Belohnungsleiter, Tracker-Messwerte; Direktlink: #tablet2; Umschalter in beiden Ansichten) -->
   <section id="tablet2-view" class="t2-wrap" hidden></section>
+
+  <!-- Claude Live (admin-only; live.js: laufende Aufgaben + Ergebnisse der Claude-Chats vom PC, Auto-Refresh;
+       Direktlink: #live) -->
+  <section id="live-view" class="lv-wrap" hidden></section>
 
   <!-- Cockpit = AI Marketing OS, 1:1 uebernommen (os.js rendert, os.css scoped das dunkle Theme) -->
   <section id="cockpit-view" hidden>
@@ -218,10 +226,12 @@
 <link rel="stylesheet" href="os.css?v=2" />
 <link rel="stylesheet" href="ci.css?v=8" />
 <link rel="stylesheet" href="t2.css?v=1" />
-<script src="app.js?v=14"></script>
-<script src="dz.js?v=6"></script>
+<link rel="stylesheet" href="live.css?v=1" />
+<script src="app.js?v=15"></script>
+<script src="dz.js?v=7"></script>
 <script src="os.js?v=7"></script>
 <script src="ci.js?v=12"></script>
 <script src="t2.js?v=1"></script>
+<script src="live.js?v=1"></script>
 </body>
 </html>

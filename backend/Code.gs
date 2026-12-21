@@ -104,6 +104,11 @@ function route(action, body){
   // Tablet-Tracker, neue Ansicht #tablet2 (tablet2.gs) — admin-only.
   if (action === "t2_get")  return t2Get(body);
   if (action === "t2_save") return t2Save(body);
+  // Claude Live + Entscheidungs-Journal (claudelive.gs) — admin-only.
+  if (action === "cl_get")   return clGet(body);
+  if (action === "cl_media") return clMedia(body);
+  if (action === "ej_get")   return ejGet(body);
+  if (action === "ej_ack")   return ejAck(body);
   return { ok:false, error:"unknown action" };
 }
 

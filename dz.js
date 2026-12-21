@@ -29,6 +29,7 @@ function dzSwitchMode(){
   const m = state.mode;
   const ws = document.querySelector(".workspace"), sb = document.querySelector(".statbar");
   const tabs = $("typ-tabs"), dzV = $("dz-view"), ckV = $("cockpit-view"), ciV = $("ci-view"), tbV = $("tablet-view"), t2V = $("tablet2-view");
+  const lvV = $("live-view"), ejV = $("ej-view");   // Claude Live + Entscheidungs-Journal (live.js)
   const qc = (m === "review" || m === "spotcheck" || m === "screening");
   if (ws) ws.hidden = !qc;
   if (sb) sb.hidden = !qc;
@@ -38,10 +39,13 @@ function dzSwitchMode(){
   if (ciV) ciV.hidden = (m !== "checkin");
   if (tbV) tbV.hidden = (m !== "tablet");
   if (t2V) t2V.hidden = (m !== "tablet2");
+  if (lvV) lvV.hidden = (m !== "live");
+  if (ejV) ejV.hidden = (m !== "dz");
   // Tablet-Dashboard (alt + neu): Topbar weg (CSS ueber body-Klasse), Menue kommt ueber den Knopf in der Ansicht zurueck
   document.body.classList.toggle("tablet-mode", m === "tablet" || m === "tablet2");
   dzEnsureTabs();
-  if (m === "dz") dzLoad();
+  if (m === "dz"){ dzLoad(); if (window.ejMount) window.ejMount(); }
+  else if (m === "live"){ if (window.liveMount) window.liveMount(); }
   else if (m === "cockpit") ckLoad();
   else if (m === "checkin"){ if (window.ciMount) window.ciMount(); }
   else if (m === "tablet"){ if (window.tbMount) window.tbMount(); }

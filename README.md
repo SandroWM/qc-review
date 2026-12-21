@@ -10,7 +10,7 @@ NSFW-Consent-Zeitstempel), Typ-Tabs (Board je Content-Typ inkl. **Skript**), Skr
 XSS-sichere DOM-Erzeugung, Tastatur-Bedienung (A/R, 1–5, Enter), Notfall-Token-Revoke (`bumpTokenVersion()`).
 Setup jetzt: `setup('EinmalAdminPasswort')` — kein Passwort mehr im Code.
 
-**Ein Tool, drei Modi** (+ admin-only Ansichten Cockpit, Entscheidungen, Check-in, Tablet, Tablet neu):
+**Ein Tool, drei Modi** (+ admin-only Ansichten Cockpit, Claude Live, Entscheidungen, Check-in, Tablet, Tablet neu):
 - **Review** (Tier-0 Sandro / Tier-1 VAs) — Live-Queue `sheet-60-qc-queue` prüfen.
 - **Spot-Check** (Sandro / Lead-VA, Meta-QC) — Stichprobe der VA-Entscheidungen re-reviewen (`sop-09-06`).
 - **Screening** (Bewerber) — Golden-Set-Test (`sheet-64-qc-golden-set`), Auto-Scoring → `sheet-63` (`sop-09-07`).
@@ -43,6 +43,20 @@ Setup jetzt: `setup('EinmalAdminPasswort')` — kein Passwort mehr im Code.
   danach Regeln ableiten. **Business-Zeit = Korrektur, sonst Vereinigung aus Timer-Sitzungen und Tracker-Business-
   Intervallen** (nichts doppelt); Games = Korrektur, sonst max(getippt, Tracker). Tagesgrenze 04:00 wie beim Check-in.
   „Termine" klappt die Agenda der klassischen Ansicht auf. Das Musik-Modul gibt es hier nicht.
+- **Claude Live** (Sandro, `live.js`/`live.css` + `backend/claudelive.gs`, Direktlink `#live`, seit 21.12.2026) — was die
+  Claude-Chats am PC liefern: **Laufende Aufgaben** (wartet auf dich / läuft / pausiert / fertig + ein Satz Stand; „fertig"
+  nach 24 h, alles andere nach 7 Tagen ohne Meldung ausgeblendet, per Knopf wieder sichtbar) und **Ergebnisse** (Text,
+  Tabellen, Bilder, Videos, Links, Anhänge; neueste oben, „neu" seit dem letzten Besuch). Auto-Refresh alle 45 s, solange
+  die Ansicht sichtbar ist. Oben ein Hinweis, wenn im Entscheidungs-Journal etwas zu bestätigen oder ein Rückblick fällig
+  ist. **Schreibweg:** nur die Chats, über `agentic-os/collector/claude_live.py` → `os-data/claude-live.json` +
+  `os-data/claude-live-media/` (Drive-for-Desktop-Sync, kein Token, kein Secret); die App liest nur.
+- **Entscheidungs-Journal** (oben im Reiter Entscheidungen, `live.js`, seit 21.12.2026) — größere Entscheidungen nach festem
+  Schema: Ziel · Annahmen · Rechnung (Kosten/Nutzen/Risiko, optional Wahrscheinlichkeit) · Erfolgskriterium ·
+  Rückblick-Datum + Rückblick-Ergebnis (aufgegangen ja/nein/teilweise + Lehre). Claude füllt aus
+  (`claude_live.py entscheidung|rueckblick` → `os-data/entscheidungs-journal.json`), Sandro tippt nur **Passt** oder schreibt
+  einen kurzen Kommentar (`ej_ack` → `os-data/entscheidungs-journal-sandro.json`, mit Verlauf und Rückgängig). Ändert ein
+  Chat den Eintrag (rev +1), steht er wieder auf „zu bestätigen". Fällige Rückblicke sind markiert und stehen auch in
+  Claude Live. Die Entscheidungszentrale darunter (Gates, Verlauf) bleibt unverändert.
 - **Check-in** (Sandro, `ci.js`/`checkin.gs`, Direktlink `#checkin`) — Daily-Tracking des Minimaltag-Systems
   nach `os-data/checkins.json` im Drive; Tagesgrenze 04:00 Europe/Berlin (Nachtschicht), Streak-Regel
   „nie 2 rote Tage in Folge", Nachtrag ≤ 7 Tage. **Business wird in Stunden erfasst** (7 Pills 0–6 + Feld
@@ -131,6 +145,10 @@ Alle Calls: `POST <BACKEND_URL>` mit JSON-Body, Antwort `{ ok: bool, ... }`.
 | `ci_task_done` | `{action, token, lid, id, rueckgaengig?}` (admin) | `{ok, status, schon, due, completed?, um}` · setzt nur den Status (`completed`, mit `rueckgaengig:true` wieder `needsAction`); idempotent (`schon:true`, wenn der Status schon stimmt) |
 | `t2_get` | `{action, token}` (admin) | `{ok, heute, jetzt, daten, auto, schichten}` · `daten` = `os-data/tablet2.json` (`start, timer.laeuft, tage{datum:{timer:[[sMs,eMs]], z:{games,folgen,videos,zigaretten}, typ?, aufstehzeit?, business_min?, games_korr?, workout?:{typ,um}}}, wochen{montag:{social?,ziel?,review_um?}}, leiter{kirei_ml, ziele[4]{name,ok}, erreicht{coaching,latzug}}`) · `auto` = `tracker-auto.json` (letzte 70 Tage) oder `null` · `schichten.tage{datum:[{s,e,sMs,eMs}]}` (DHL-Termine heute−8 bis morgen, 15 min gecacht) |
 | `t2_save` | `{action, token, op, …}` (admin) | `{ok, heute, jetzt, daten}` · genau eine Änderung: `timer_start` · `timer_stop` (Sitzung an 04:00-Grenzen geteilt, max. 16 h) · `timer_verwerfen` · `sitzung_loeschen{datum,idx}` · `zaehler{datum,key,delta:±1}` · `setzen{datum,feld:typ\|aufstehzeit\|business_min\|games_korr,wert\|null}` · `workout{datum,erledigt,typ?}` (Typ sonst A/B im Wechsel) · `woche{montag,feld:social\|ziel\|review,wert}` · `leiter{feld:kirei_ml\|ziel1–4,wert}` · `ziel_name{nr,name}` · `erreicht{feld:coaching\|latzug,datum}` (einmalig); Tagesfelder heute−7 T, Wochen Vor-/diese/nächste Woche |
+| `cl_get` | `{action, token}` (admin) | `{ok, jetzt, heute, geaendert, feed, feed_gesamt, aufgaben, ausblenden, journal}` · `feed` = neueste 80 aus `os-data/claude-live.json` (`[{id, ts, von, titel, text?, tabelle?{head,rows}, bilder?, videos?, dateien?, links?[{label,url}], session?}]`) · `aufgaben` = `{sessionId:{thema, chat?, status: wartet\|laeuft\|pausiert\|fertig, stand?, ts, quelle}}` · `journal` = `{gesamt, zu_bestaetigen[], rueckblick_faellig[], rueckblick_zu_bestaetigen[], bei_claude, fehler}` · halb synchronisierte Datei → `{ok:false, weich:true}` (die App zeigt den letzten Stand weiter) |
+| `cl_media` | `{action, token, name, nur_link?}` (admin) | `{ok, name, groesse, link, mime?, b64?}` · Datei aus `os-data/claude-live-media/` (Name streng geprüft, kein Pfad); Bilder ≤ 6 MB und Videos mp4/webm ≤ 12 MB direkt als base64 (die App macht eine Blob-URL daraus), sonst nur Drive-Link · `{ok:false, fehlt:true}`, solange der Sync noch läuft |
+| `ej_get` | `{action, token}` (admin) | `{ok, heute, jetzt, eintraege:[{e, rm, st}]}` · `e` = Eintrag aus `os-data/entscheidungs-journal.json` (`id, titel, datum, entscheidung?, ziel, annahmen[], rechnung{kosten,nutzen,risiko,wahrscheinlichkeit?}, erfolgskriterium, rueckblick_datum, rueckblick?{ergebnis: ja\|nein\|teilweise, lehre, datum, rev}, rev, quelle?`) · `rm` = Sandros Rückmeldungen `{eintrag?, rueckblick?}` je `{art, kommentar, rev, ts}` · `st.eintrag` = zu_bestaetigen\|bestaetigt\|kommentiert · `st.rueckblick` = ohne\|geplant\|faellig\|zu_bestaetigen\|abgeschlossen\|kommentiert |
+| `ej_ack` | `{action, token, id, teil: eintrag\|rueckblick, art: passt\|kommentar\|rueckgaengig, kommentar?, rev}` (admin) | wie `ej_get` + `gespeichert` · `rev` = die Version, die Sandro gesehen hat — passt sie nicht mehr: `{ok:false, veraltet:true}`; `passt` auf einen noch leeren Rückblick wird abgewiesen (Kommentar geht) · schreibt nur `os-data/entscheidungs-journal-sandro.json` (LockService, Verlauf max. 3000) |
 
 - `mode`: `review` \| `spotcheck` \| `screening`. `decision`: **`approve` \| `reject`** (keine `revision`-Option für den Reviewer).
 - `item`: `{itemId, contentTyp, sourceSop, creatorId, creatorName, assetUrl, vaDecision?}` (`vaDecision` nur im Spot-Check).
@@ -146,8 +164,10 @@ qc-review/
 ├─ index.html        # App-Shell (Login + Review-Workspace)
 ├─ style.css         # Styling
 ├─ app.js            # Front-end-Logik (Demo + echte API), 3 Modi, Regeln
+├─ live.js/live.css  # Claude Live (#live) + Entscheidungs-Journal (oben im Reiter Entscheidungen)
 ├─ README.md         # diese Datei
 └─ backend/
    ├─ Code.gs        # Apps-Script-JSON-API (login/next/submit + Auth + Sheet-I/O)
+   ├─ claudelive.gs  # cl_get/cl_media/ej_get/ej_ack (admin-only; liest os-data, schreibt nur Sandros Rückmeldungen)
    └─ appsscript.json# Apps-Script-Manifest
 ```

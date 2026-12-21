@@ -580,6 +580,10 @@ function ejKarte(x, modus){
     if (modus !== "info" && t !== teil) return;
     const r = rm[t];
     if (r && r.kommentar) k.appendChild(dzEl("div", "ej-dein", label + (r.ts ? " (" + lvZeit(lvMs(r.ts)) + ")" : "") + ": „" + r.kommentar + "“"));
+    // Muendlich bestaetigt (Sprachanruf) — nur zeigen, solange es fuer die aktuelle Fassung gilt
+    if (r && r.muendlich && Number(r.rev) === (t === "eintrag" ? ejRevF(e) : ejRbRevF(e)))
+      k.appendChild(dzEl("div", "ej-dein ej-muendlich", (t === "eintrag" ? "Bestätigt" : "Rückblick bestätigt") + " per " +
+        (r.via || "Sprachanruf") + (r.ts ? " (" + lvZeit(lvMs(r.ts)) + ")" : "") + (r.wortlaut ? ": „" + r.wortlaut + "“" : "")));
   });
   const akt = dzEl("div", "ej-akt"), busy = ej.sendet === key;
   if (modus === "eintrag" || modus === "rueckblick"){

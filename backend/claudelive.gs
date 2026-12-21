@@ -14,7 +14,10 @@
    Kein Chat braucht dafuer ein Secret oder einen App-Token: er schreibt lokal, der Sync traegt es hoch.
    Sandros Rueckmeldungen kommen auf demselben Weg zurueck an den PC (claude_live.py status).
    Versionen: jeder Eintrag hat rev (Inhalt) und rueckblick.rev; eine Rueckmeldung gilt nur fuer die
-   Version, die Sandro gesehen hat — aendert ein Chat den Eintrag, steht er wieder auf "zu bestaetigen". */
+   Version, die Sandro gesehen hat — aendert ein Chat den Eintrag, steht er wieder auf "zu bestaetigen".
+   Muendlich: Sandro bestaetigt meist im Sprachanruf (er liest die Eintraege nicht selbst). Der Chat traegt
+   das mit claude_live.py bestaetigen in den Eintrag ein (e.muendlich[teil] = {rev, ts, wortlaut, via});
+   das zaehlt wie ein "Passt"-Tipp, die neuere Rueckmeldung gewinnt (ejRm_). */
 
 var CL_DATEI = "claude-live.json";
 var CL_MEDIEN_ORDNER = "claude-live-media";
@@ -77,6 +80,20 @@ function ejEintraege_(d){
   return arr.filter(function(e){ return clObj_(e) && EJ_ID_RE.test(String(e.id || "")); });
 }
 function ejRueckmeldungen_(s){ return (s && clObj_(s.rueckmeldungen)) || {}; }
+// Sandros Rueckmeldungen zu einem Eintrag: App-Tipps (Sandro-Datei) + muendliche Bestaetigung aus dem
+// Eintrag selbst; je Teil gilt die neuere. Der Helfer (journal_lage) rechnet genauso.
+function ejRm_(e, rm){
+  var app = clObj_(rm) || {}, m = clObj_(e && e.muendlich) || {}, out = {};
+  ["eintrag", "rueckblick"].forEach(function(t){
+    var a = clObj_(app[t]), b = clObj_(m[t]);
+    var tb = b ? Date.parse(String(b.ts || "")) : NaN;
+    if (b && Number(b.rev) >= 1 && !isNaN(tb) && (!a || !(Date.parse(String(a.ts || "")) >= tb)))
+      out[t] = { art: "passt", kommentar: "", rev: Math.floor(Number(b.rev)), ts: String(b.ts), muendlich: true,
+                 wortlaut: String(b.wortlaut || "").slice(0, 300), via: String(b.via || "").slice(0, 40) };
+    else if (a) out[t] = a;
+  });
+  return out;
+}
 
 // Zaehler fuer den Hinweis in Claude Live (faellige Rueckblicke, offene Bestaetigungen)
 function ejLage_(os, heute){
@@ -86,7 +103,7 @@ function ejLage_(os, heute){
   var lage = { gesamt: eintraege.length, zu_bestaetigen: [], rueckblick_faellig: [],
                rueckblick_zu_bestaetigen: [], bei_claude: 0, fehler: j.fehler || s.fehler || "" };
   eintraege.forEach(function(e){
-    var st = ejStatus_(e, rms[e.id], heute);
+    var st = ejStatus_(e, ejRm_(e, rms[e.id]), heute);
     var kurz = { id: e.id, titel: String(e.titel || e.id), rueckblick_datum: String(e.rueckblick_datum || "") };
     if (st.eintrag === "zu_bestaetigen") lage.zu_bestaetigen.push(kurz);
     if (st.eintrag === "kommentiert" || st.rueckblick === "kommentiert") lage.bei_claude++;
@@ -176,7 +193,7 @@ function ejGet(body){
 function ejAntwort_(jDaten, sDaten){
   var heute = ejHeute_(), rms = ejRueckmeldungen_(sDaten);
   var eintraege = ejEintraege_(jDaten).map(function(e){
-    var rm = clObj_(rms[e.id]) || {};
+    var rm = ejRm_(e, rms[e.id]);
     return { e: e, rm: rm, st: ejStatus_(e, rm, heute) };
   });
   return { ok:true, heute: heute, jetzt: Date.now(), eintraege: eintraege };

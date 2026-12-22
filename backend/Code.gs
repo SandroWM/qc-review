@@ -107,6 +107,8 @@ function route(action, body){
   // Claude Live + Entscheidungs-Journal (claudelive.gs) — admin-only.
   if (action === "cl_get")   return clGet(body);
   if (action === "cl_media") return clMedia(body);
+  if (action === "cl_puls")  return clPuls(body);    // Live-Flaeche (claudelive_flaeche.gs), alle paar Sekunden
+  if (action === "cl_datei") return clDatei(body);   // Medium der Live-Flaeche in Teilen (Video direkt in der Seite)
   if (action === "ej_get")   return ejGet(body);
   if (action === "ej_ack")   return ejAck(body);
   return { ok:false, error:"unknown action" };

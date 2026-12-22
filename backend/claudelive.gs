@@ -127,7 +127,7 @@ function clGet(body){
   return { ok:true, jetzt: Date.now(), heute: heute,
            geaendert: d.geaendert || (f ? f.getLastUpdated().toISOString() : null),
            feed: feed.slice(0, CL_FEED_MAX), feed_gesamt: feed.length,
-           aufgaben: clObj_(d.aufgaben) || {},
+           aufgaben: clAufgabenMischen_(clObj_(d.aufgaben) || {}),   // + PC-Bruecke (claudelive_flaeche.gs)
            ausblenden: Array.isArray(cfg.ausblenden) ? cfg.ausblenden.map(String) : [],
            journal: ejLage_(os, heute) };
 }

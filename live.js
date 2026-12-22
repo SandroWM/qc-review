@@ -77,7 +77,7 @@ async function liveMount(){
   if (!v) return;
   lvStop();
   try { lv.grenze = Number(localStorage.getItem("qc_live_gesehen")) || 0; } catch(e){ lv.grenze = 0; }
-  lv.sigListe = ""; lv.flSig = "";
+  lv.sigListe = ""; lvSt.gebaut = "";
   lvRender();
   lvPuls();
   await lvLaden();
@@ -117,40 +117,23 @@ async function lvLaden(){
   if (state.mode === "live") lvRender();
 }
 
-// Live-Flaeche: schneller Puls. Aendert sich claude-live.json (cl_stand), werden die Listen sofort nachgeladen.
-async function lvPuls(){
-  if (lv.pulst) return;
-  lv.pulst = true;
-  try {
-    const r = await lvApi("cl_puls");
-    if (r && r.ok){
-      lv.pulsOk = Date.now(); lv.flFehler = r.fehler || "";
-      lv.fl = r.flaeche || null;
-      if (r.cl_stand && lv.clStand && r.cl_stand !== lv.clStand) lvLaden();
-      if (r.cl_stand) lv.clStand = r.cl_stand;
-    } else lv.flFehler = (r && r.error) || "Puls fehlgeschlagen";
-  } catch(err){ lv.flFehler = lvFehlerText(err); }
-  finally { lv.pulst = false; }
-  if (state.mode === "live"){ lvRenderFlaeche(); lvRenderKopf(); }
-}
-
 /* ======================= Claude Live: Darstellung ======================= */
 function lvGeruest(v){
   let g = $("lv-kopf");
   if (g && v.contains(g)) return;
   dzClear(v);
-  [["div", "lv-kopf"], ["section", "lv-flaeche"], ["div", "lv-hinweis"], ["section", "lv-aufgaben"],
+  [["div", "lv-kopf"], ["section", "lv-stapel"], ["div", "lv-hinweis"], ["section", "lv-aufgaben"],
    ["section", "lv-ergebnisse"], ["section", "lv-verlauf"]].forEach(([tag, id]) => {
     const e = dzEl(tag, id + "-box"); e.id = id; v.appendChild(e);
   });
-  lv.sigListe = ""; lv.flSig = "";
+  lv.sigListe = ""; lvSt.gebaut = "";
 }
 function lvRender(){
   const v = $("live-view");
   if (!v) return;
   lvGeruest(v);
   lvRenderKopf();
-  lvRenderFlaeche();
+  lvStRender();
   const d = lv.daten;
   if (!d){
     const a = $("lv-aufgaben"); dzClear(a);
@@ -165,7 +148,7 @@ function lvRender(){
   lvRenderHinweis($("lv-hinweis"), d);
   // Listen nur neu bauen, wenn sich etwas geaendert hat (sonst springt die Seite / klappt zu)
   const sig = JSON.stringify([d.aufgaben, d.ausblenden, (d.feed || []).map(f => f.id + f.ts), lv.verlauf, lv.verlaufAlle,
-                              Array.from(lv.offen), Math.floor(Date.now() / 60000)]);
+                              Array.from(lv.offen), Math.floor(Date.now() / 60000), lvSt.alleSig]);
   if (sig === lv.sigListe) return;
   lv.sigListe = sig;
   const l = lvSortieren(d);
@@ -192,45 +175,6 @@ function lvRenderKopf(){
   z.appendChild(b);
   k.appendChild(z);
   if (lv.fehler && lv.daten) k.appendChild(dzEl("div", "dz-warn lv-klein", "Liste nicht aktualisiert (" + lv.fehler + ") – du siehst den letzten Stand."));
-}
-
-/* ---------- Live-Flaeche ---------- */
-function lvRenderFlaeche(){
-  const box = $("lv-flaeche");
-  if (!box) return;
-  const fl = lv.fl;
-  const sig = fl ? (fl.id + "|" + fl.ts) : (lv.pulsOk ? "leer" : "warte");
-  if (sig === lv.flSig) return;
-  const erstes = !lv.flSig || lv.flSig === "warte";
-  lv.flSig = sig;
-  dzClear(box);
-  box.className = "lv-flaeche-box";
-  if (!fl || fl.typ === "leer"){
-    box.classList.add("lv-fl-leer");
-    box.appendChild(dzEl("div", "lv-fl-hinweis", lv.pulsOk ? "Hier erscheint, was Claude dir gerade zeigt." : "Verbinde …"));
-    return;
-  }
-  if (!erstes){ box.classList.add("lv-fl-neu"); setTimeout(() => box.classList.remove("lv-fl-neu"), 2500); }
-  const kopf = dzEl("div", "lv-fl-kopf");
-  if (fl.titel) kopf.appendChild(dzEl("div", "lv-fl-titel", String(fl.titel)));
-  kopf.appendChild(dzEl("span", "lv-fl-zeit", lvUhr(lvMs(fl.ts))));
-  box.appendChild(kopf);
-  if (fl.fehler) box.appendChild(dzEl("div", "dz-warn lv-klein", String(fl.fehler)));
-  if (fl.typ === "video" && fl.medium) box.appendChild(lvFlVideo(fl.medium));
-  else if (fl.typ === "bild" && fl.medium) box.appendChild(lvFlBild(fl.medium));
-  if (fl.typ === "tabelle" && fl.tabelle){ const t = lvTabelle(fl.tabelle); if (t) box.appendChild(t); }
-  if (fl.text) box.appendChild(dzEl("div", "lv-text lv-fl-text", String(fl.text)));
-  if (fl.link){
-    const url = lvHttps(fl.link.url);
-    if (url){
-      const a = dzEl("a", "lv-fl-link");
-      a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
-      a.appendChild(dzEl("span", "lv-fl-link-label", String(fl.link.label || url)));
-      let host = ""; try { host = new URL(url).hostname.replace(/^www\./, ""); } catch(e){}
-      a.appendChild(dzEl("span", "lv-fl-link-host", host + " ↗"));
-      box.appendChild(a);
-    }
-  }
 }
 
 // Ein Medium der Live-Flaeche in Teilen laden (parallel), als Blob-URL im Speicher halten.
@@ -268,60 +212,6 @@ function lvDriveLink(link, text){
   if (u){ a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer"; }
   return a;
 }
-function lvFlVideo(m){
-  const box = dzEl("div", "lv-fl-video");
-  if (m.nur_link){
-    box.appendChild(dzEl("div", "lv-bild-text", "Video ist zu groß für die direkte Anzeige (" + lvGroesse(m.groesse) + ")."));
-    box.appendChild(lvDriveLink(m.link, "In Drive öffnen"));
-    return box;
-  }
-  const lade = dzEl("div", "lv-fl-lade");
-  const balken = dzEl("div", "lv-fl-balken"), fuell = dzEl("div", "lv-fl-fuell");
-  balken.appendChild(fuell);
-  const txt = dzEl("div", "lv-bild-text", "Video lädt … (" + lvGroesse(m.groesse) + ")");
-  lade.appendChild(dzEl("span", "lv-ic lv-ic-laeuft")); lade.appendChild(txt); lade.appendChild(balken);
-  box.appendChild(lade);
-  const t0 = Date.now();
-  lvDatei(m, q => { fuell.style.width = Math.round(q * 100) + "%"; txt.textContent = "Video lädt … " + Math.round(q * 100) + " %"; })
-    .then(url => {
-      lv.letzteLadezeit = Date.now() - t0;
-      dzClear(box);
-      const vid = dzEl("video", "lv-vid lv-fl-vid");
-      vid.muted = true; vid.defaultMuted = true; vid.setAttribute("muted", "");
-      vid.autoplay = true; vid.playsInline = true; vid.setAttribute("playsinline", "");
-      vid.controls = true; vid.preload = "auto"; vid.src = url;
-      const ton = dzEl("button", "lv-ton", "🔇 Ton an");
-      ton.setAttribute("aria-label", "Ton einschalten");
-      const tonAn = () => { vid.muted = false; vid.volume = 1; const p = vid.play(); if (p && p.catch) p.catch(() => {}); ton.hidden = true; };
-      ton.onclick = e => { e.stopPropagation(); tonAn(); };
-      vid.addEventListener("volumechange", () => { ton.hidden = !vid.muted; });
-      const wrap = dzEl("div", "lv-fl-vidwrap");
-      wrap.appendChild(vid); wrap.appendChild(ton);
-      box.appendChild(wrap);
-      const p = vid.play(); if (p && p.catch) p.catch(() => {});
-    }, err => {
-      dzClear(box);
-      box.appendChild(dzEl("div", "lv-bild-text", "Video nicht ladbar: " + lvFehlerText(err)));
-      const n = dzEl("button", "dz-btn dz-btn-mini", "Nochmal");
-      n.onclick = () => box.replaceWith(lvFlVideo(m));
-      box.appendChild(n);
-      if (m.link) box.appendChild(lvDriveLink(m.link, "In Drive öffnen"));
-    });
-  return box;
-}
-function lvFlBild(m){
-  const box = dzEl("div", "lv-bild lv-laedt");
-  box.appendChild(dzEl("span", "lv-bild-text", "Bild lädt …"));
-  if (m.nur_link){ dzClear(box); box.appendChild(lvDriveLink(m.link, "Bild in Drive öffnen")); return box; }
-  lvDatei(m).then(url => {
-    dzClear(box); box.classList.remove("lv-laedt");
-    const img = dzEl("img", "lv-img"); img.src = url; img.alt = String(m.name || "Bild"); img.decoding = "async";
-    img.onclick = () => box.classList.toggle("lv-gross");
-    box.appendChild(img);
-  }, err => { dzClear(box); box.appendChild(dzEl("span", "lv-bild-text", "Bild nicht ladbar: " + lvFehlerText(err))); });
-  return box;
-}
-
 /* ---------- Hinweis Entscheidungen (unveraendert) ---------- */
 function lvRenderHinweis(box, d){
   dzClear(box);
@@ -392,6 +282,8 @@ function lvAufgabeZeile(x){
     if (x.a.chat && x.a.chat !== x.a.thema) meta.push(String(x.a.chat));
     meta.push("Stand " + lvZeit(x.ms));
     d.appendChild(dzEl("div", "lv-zeile-meta", meta.join(" · ")));
+    const dateien = (lvSt.alle || []).filter(e => e.aufgabe && e.aufgabe === x.id);
+    if (dateien.length) d.appendChild(lvStDateiListe(dateien));
     return d;
   }, "lv-z-" + x.st);
 }
@@ -895,17 +787,22 @@ function lvDemoApi(action, x){
              aufgaben: L.aufgaben, ausblenden: [], journal: lage };
   }
   if (action === "cl_puls"){
-    // Demo/Test: window.lvDemoFlaeche setzen (z. B. {typ:"video", titel, medium:{id, url, mime, groesse, teile}})
-    return { ok: true, jetzt: Date.now(), flaeche: window.lvDemoFlaeche || null, cl_stand: LV_DEMO.stand || 1 };
+    // Demo/Test: window.lvDemoStapel = {projekt, seq, sprung, eintraege:[{nr, typ, titel, stand, v, medien:[{id,url,mime,groesse,teile}]}]}
+    const S = window.lvDemoStapel || { projekt: "Demo", seq: 0, eintraege: [] };
+    const r = { ok: true, jetzt: Date.now(), stapel: S, cl_stand: LV_DEMO.stand || 1 };
+    if (Number(x.seq) !== Number(S.seq)) r.alle = window.lvDemoAlle || [];
+    window.lvDemoOffen = x.offen;
+    return r;
   }
   if (action === "cl_datei"){
-    const fl = window.lvDemoFlaeche, m = fl && fl.medium;
-    if (!m || m.id !== x.id) return { ok: false, error: "Demo: unbekannte Datei" };
+    let m = null;
+    ((window.lvDemoStapel || {}).eintraege || []).forEach(e => (e.medien || []).forEach(y => { if (y.id === x.id) m = y; }));
+    if (!m) return { ok: false, error: "Demo: unbekannte Datei" };
     return fetch(m.url).then(r => r.arrayBuffer()).then(buf => {
       const teile = Math.max(1, Number(m.teile) || 1), gr = Math.ceil(buf.byteLength / teile);
       const u8 = new Uint8Array(buf, x.teil * gr, Math.min(gr, buf.byteLength - x.teil * gr));
       let bin = ""; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
-      return new Promise(res => setTimeout(() => res({ ok: true, teil: x.teil, teile: teile, groesse: buf.byteLength, b64: btoa(bin) }), 400));
+      return new Promise(res => setTimeout(() => res({ ok: true, teil: x.teil, teile: teile, groesse: buf.byteLength, b64: btoa(bin) }), 300));
     });
   }
   if (action === "cl_media"){

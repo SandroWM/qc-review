@@ -1,16 +1,9 @@
-/* Claude Live — Live-Flaeche + Bruecken-Aufgaben (2026-12-22).
-
-   Live-Flaeche: oben im Reiter "Claude Live" zeigt die App, was Claude gerade zeigen will (Video, Bild,
-   Link, Tabelle, Text). Gesteuert ueber den Drive-Ordner "Claude Code/PC-Bruecke/Live/": die NEUESTE
-   Datei dort (.json oder .md) ist der Inhalt. Die Claude-App am Handy legt dort einfach eine Datei an
-   (direkt in der Cloud — kein PC, kein Sync, keine Claude-Sitzung dazwischen); Sitzungen am PC schreiben
-   per claude_live.py zeigen in denselben Ordner (lokal, der Drive-Sync laedt hoch).
-   Die App fragt cl_puls alle ~3 s, solange der Reiter sichtbar ist.
+/* Claude Live — gemeinsame Helfer (Datei finden/pruefen, Parsen) + Bruecken-Aufgaben (2026-12-22).
+   Der Review-Stapel oben in Claude Live steht in claudelive_stapel.gs (cl_puls / cl_datei).
 
    Sicherheit: Inhalte werden nur als Daten gelesen (nie ausgefuehrt; die App setzt alles per textContent).
    Medien nur aus der geteilten Ablage "Claude Code", nur freigegebene Endungen, nie aus .credentials
    oder aus Ordnern/Dateien mit "privat" im Namen (KONTEXT-PRIVAT u. a.). Links nur https.
-   cl_datei liefert nur Dateien, die vorher als Medium der Live-Flaeche geprueft wurden.
 
    Bruecken-Aufgaben: cl_get haengt die Auftraege der PC-Bruecke als Zeilen an (Status aus
    PC-Bruecke/Ergebnisse/<id>.md: letzte "Status:"-Zeile = laeuft | fertig | FEHLER; wartende Auftraege
@@ -22,7 +15,7 @@ var CL_ABLAGE_ID = "0AHInzLKh1ScFUk9PVA";              // geteilte Ablage "Claud
 var CL_BRUECKE_ID = "1eHUWy9Yxw7H5R7lGGru4A_pX14PGNbIg"; // Claude Code/PC-Bruecke
 var CL_TEIL = 6 * 1024 * 1024;                           // cl_datei: Rohbytes je Teil (base64 ~8 MB)
 var CL_DATEI_MAX = 48 * 1024 * 1024;                     // groesser = nur Drive-Link
-var CL_TYPEN = { video:1, bild:1, link:1, tabelle:1, text:1, leer:1 };
+var CL_TYPEN = { video:1, bild:1, vergleich:1, link:1, tabelle:1, text:1 };
 var CL_ENDUNG = {
   video:   { mp4:"video/mp4", m4v:"video/mp4", mov:"video/quicktime", webm:"video/webm" },
   bild:    { png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", webp:"image/webp", gif:"image/gif" },
@@ -91,13 +84,18 @@ function clDateiFinden_(ref){
   var teile = p.split("/").filter(function(x){ return x && x !== "."; });
   if (!teile.length || teile.some(function(x){ return x === ".."; })) return "Ungültiger Pfad.";
   if (teile.some(clPrivat_)) return "Privater Ort – wird nicht angezeigt.";
-  var ordner;
-  try { ordner = DriveApp.getFolderById(CL_ABLAGE_ID); } catch(e){ return "Ablage nicht erreichbar."; }
-  for (var k = 0; k < teile.length - 1; k++){
-    var it = ordner.getFoldersByName(teile[k]), next = null;
-    while (it.hasNext()){ var g = it.next(); if (!g.isTrashed()){ next = g; break; } }
-    if (!next) return "Ordner nicht gefunden: " + teile[k];
-    ordner = next;
+  var ordner = null, c = cache_(), pfad = teile.slice(0, -1).join("/"), fid = null;
+  try { fid = c.get("clpf_" + pfad); } catch(e){}                 // Ordner-ID je Pfad 6 h merken (spart den Weg durch die Ordner)
+  if (fid){ try { ordner = DriveApp.getFolderById(fid); if (ordner.isTrashed()) ordner = null; } catch(e){ ordner = null; } }
+  if (!ordner){
+    try { ordner = DriveApp.getFolderById(CL_ABLAGE_ID); } catch(e){ return "Ablage nicht erreichbar."; }
+    for (var k = 0; k < teile.length - 1; k++){
+      var it = ordner.getFoldersByName(teile[k]), next = null;
+      while (it.hasNext()){ var g = it.next(); if (!g.isTrashed()){ next = g; break; } }
+      if (!next) return "Ordner nicht gefunden: " + teile[k];
+      ordner = next;
+    }
+    try { c.put("clpf_" + pfad, ordner.getId(), 21600); } catch(e){}
   }
   var fi = ordner.getFilesByName(teile[teile.length - 1]);
   while (fi.hasNext()){ var h = fi.next(); if (!h.isTrashed()) return h; }
@@ -155,112 +153,6 @@ function clLink_(l){
   url = String(url || "").trim();
   if (!/^https:\/\/[^\s]+$/.test(url)) return null;
   return { url: url, label: clKurz_(label || url.replace(/^https:\/\/(www\.)?/, "").replace(/\/$/, ""), 90) };
-}
-
-// Live-Datei -> Anzeige-Objekt fuer die App (nur Daten, alles geprueft)
-function clFlaecheBauen_(file){
-  var out = { id: file.getId(), ts: file.getLastUpdated().getTime(), quelle: file.getName() };
-  if (clPrivat_(file.getName())) { out.typ = "text"; out.fehler = "Privater Inhalt – wird nicht angezeigt."; return out; }
-  if (file.getSize() > 200 * 1024){ out.typ = "text"; out.fehler = "Live-Datei zu groß (max. 200 KB)."; return out; }
-  var d = clLiveParsen_(file.getBlob().getDataAsString("UTF-8"));
-  if (d.fehler){ out.typ = "text"; out.fehler = d.fehler; return out; }
-  var typ = String(d.typ || "").trim().toLowerCase();
-  if (typ === "webseite" || typ === "url") typ = "link";
-  if (typ === "foto" || typ === "image") typ = "bild";
-  if (typ === "tabelle" || typ === "table") typ = "tabelle";
-  if (!typ) typ = d.datei ? "" : (d.link ? "link" : "text");
-  var datei = d.datei || d.datei_id || d.file || "";
-  if (!typ && datei){
-    var e0 = String(datei).split(".").pop().toLowerCase();
-    typ = CL_ENDUNG.video[e0] ? "video" : CL_ENDUNG.bild[e0] ? "bild" : CL_ENDUNG.tabelle[e0] ? "tabelle" : "text";
-  }
-  if (!CL_TYPEN[typ]){ out.typ = "text"; out.fehler = "Unbekannter Typ „" + clKurz_(typ, 20) + "“ (erlaubt: video, bild, link, tabelle, text, leer)."; return out; }
-  out.typ = typ;
-  out.titel = clKurz_(d.titel || d.title || "", 140);
-  if (d.text) out.text = clKurz_(d.text, 4000);
-  var l = d.link ? clLink_(d.link) : null;
-  if (d.link && !l) out.fehler = "Link verworfen – nur https://-Links.";
-  if (l) out.link = l;
-  if (typ === "tabelle" && d.tabelle) out.tabelle = clTabNorm_(d.tabelle);
-  if (typ === "tabelle" && !out.tabelle && !datei && out.text){
-    var mt = clMdTabelle_(out.text);
-    if (mt){ out.tabelle = clTabNorm_(mt); delete out.text; }
-  }
-  if (datei && (typ === "video" || typ === "bild" || typ === "tabelle" || typ === "text")){
-    var f = clDateiFinden_(datei);
-    if (typeof f === "string"){ out.fehler = f; return out; }
-    var name = f.getName(), ext = name.split(".").pop().toLowerCase(), mime = (CL_ENDUNG[typ] || {})[ext];
-    if (!mime){ out.fehler = "Dateityp ." + ext + " ist für " + typ + " nicht freigegeben."; return out; }
-    var fr = clFreigabe_(f);
-    if (fr !== "ok"){ out.fehler = fr === "privat" ? "Privater Ort – wird nicht angezeigt." : ("Nicht freigegeben: " + fr); return out; }
-    if (typ === "tabelle" || typ === "text"){
-      if (f.getSize() > 300 * 1024){ out.fehler = "Datei zu groß für die Anzeige."; return out; }
-      var inhalt = f.getBlob().getDataAsString("UTF-8");
-      if (typ === "tabelle") out.tabelle = clTabNorm_(clCsv_(inhalt));
-      else out.text = clKurz_(inhalt, 4000);
-    } else {
-      out.medium = { id: f.getId(), name: clKurz_(name, 120), mime: mime, groesse: f.getSize(),
-                     teile: Math.max(1, Math.ceil(f.getSize() / CL_TEIL)), link: f.getUrl() };
-      if (f.getSize() > CL_DATEI_MAX) out.medium.nur_link = true;
-      try { cache_().put("clmed_" + f.getId(), "1", 21600); } catch(e){}
-    }
-  }
-  return out;
-}
-
-// Neueste Live-Datei: schneller Weg ueber den Cache + Suche nach Neuerem (modifiedDate > letzter Stand)
-function clFlaeche_(){
-  var c = cache_(), roh = null, st = null;
-  try { roh = c.get("cl_fl"); } catch(e){}
-  if (roh){ try { st = JSON.parse(roh); } catch(e){ st = null; } }
-  var br = clBruecke_(); if (!br) return { fehler: "PC-Bruecke-Ordner nicht gefunden." };
-  var live = clOrdnerKind_("CL_LIVE_FOLDER_ID", br, "Live");
-  if (!live) return st ? st.fl : null;
-  var neu = null, neuMs = st ? st.ms : 0;
-  var q = st ? ("modifiedDate > '" + clRfc_(st.ms - 1000) + "' and trashed = false") : "trashed = false";
-  var it = live.searchFiles(q);
-  while (it.hasNext()){
-    var f = it.next(), n = f.getName().toLowerCase();
-    if (!/\.(json|md|txt)$/.test(n) || n.charAt(0) === "." || n.charAt(0) === "~") continue;
-    var ms = f.getLastUpdated().getTime();
-    if (ms > neuMs || (!st && !neu)){ neu = f; neuMs = ms; }
-  }
-  if (!neu) return st ? st.fl : null;
-  if (st && neu.getId() === st.id && neuMs === st.ms) return st.fl;
-  var fl;
-  try { fl = clFlaecheBauen_(neu); } catch(e){ fl = { id: neu.getId(), ts: neuMs, typ: "text", fehler: "Nicht lesbar: " + String(e).slice(0, 120) }; }
-  try { c.put("cl_fl", JSON.stringify({ id: neu.getId(), ms: neuMs, fl: fl }), 21600); } catch(e){}
-  return fl;
-}
-
-function clPuls(body){
-  if (!clIstAdmin_(body)) return { ok:false, error:"Nur Admin." };
-  var out = { ok:true, jetzt: Date.now() };
-  try { out.flaeche = clFlaeche_(); } catch(e){ out.fehler = String(e).slice(0, 160); }
-  if (out.flaeche && out.flaeche.medium){ try { cache_().put("clmed_" + out.flaeche.medium.id, "1", 21600); } catch(e){} }
-  try {                                                    // Aenderung an claude-live.json -> App laedt cl_get nach
-    var id = props_().getProperty("CL_FILE_ID");
-    if (id) out.cl_stand = DriveApp.getFileById(id).getLastUpdated().getTime();
-  } catch(e){}
-  return out;
-}
-
-// Teil eines geprueften Mediums als base64. {id, teil} -> {ok, teil, teile, groesse, mime, b64}
-function clDatei(body){
-  if (!clIstAdmin_(body)) return { ok:false, error:"Nur Admin." };
-  return clDateiTeil_(String(body.id || ""), Math.floor(Number(body.teil) || 0));
-}
-function clDateiTeil_(id, teil){
-  if (!/^[A-Za-z0-9_-]{20,}$/.test(id)) return { ok:false, error:"Ungültige Datei." };
-  var ok = null; try { ok = cache_().get("clmed_" + id); } catch(e){}
-  if (!ok) return { ok:false, error:"Datei ist nicht für die Live-Fläche freigegeben." };
-  var f; try { f = DriveApp.getFileById(id); } catch(e){ return { ok:false, error:"Datei nicht gefunden." }; }
-  var groesse = f.getSize(), teile = Math.max(1, Math.ceil(groesse / CL_TEIL));
-  if (groesse > CL_DATEI_MAX) return { ok:false, error:"Zu groß für die direkte Anzeige.", link: f.getUrl() };
-  if (teil < 0 || teil >= teile) return { ok:false, error:"Teil außerhalb." };
-  var bytes = f.getBlob().getBytes();
-  var stueck = (teile === 1) ? bytes : bytes.slice(teil * CL_TEIL, Math.min(groesse, (teil + 1) * CL_TEIL));
-  return { ok:true, teil: teil, teile: teile, groesse: groesse, b64: Utilities.base64Encode(stueck) };
 }
 
 // ======================= Bruecken-Aufgaben =======================
@@ -390,20 +282,4 @@ function clAufgabenMischen_(auf){
     out[k] = z;
   });
   return out;
-}
-
-// Selbsttest im Editor (liest nur, schreibt nichts): Live-Flaeche, Bruecken-Zeilen, Zeit fuer einen Video-Teil.
-function clSelbsttest(){
-  var t0 = Date.now();
-  try { cache_().remove("cl_fl"); cache_().remove("cl_br"); } catch(e){}
-  var fl = clFlaeche_(); var t1 = Date.now();
-  Logger.log("Flaeche (kalt, %s ms): %s", t1 - t0, JSON.stringify(fl));
-  var fl2 = clFlaeche_(); var t2 = Date.now();
-  Logger.log("Flaeche (warm, %s ms)", t2 - t1);
-  var br = clBrueckenAufgaben_(); var t3 = Date.now();
-  Logger.log("Bruecke (%s ms): %s", t3 - t2, JSON.stringify(br));
-  if (fl && fl.medium && !fl.medium.nur_link){
-    var r = clDateiTeil_(fl.medium.id, 0);
-    Logger.log("Teil 0 (%s ms): ok=%s teile=%s laenge=%s", Date.now() - t3, r.ok, r.teile, r.b64 ? r.b64.length : r.error);
-  }
 }

@@ -203,6 +203,7 @@ function clStBefehl_(st, b, datei){
       }
       if (x.aufgabe || b.aufgabe) e.aufgabe = clKurz_(x.aufgabe || b.aufgabe, 80);
       e.titel = inh.titel || e.titel || "";
+      if (x.stapeltitel || b.stapeltitel) e.stapeltitel = clKurz_(x.stapeltitel || b.stapeltitel, 120);
       e.im_stapel = true;
       P.schluessel[inh.schluessel] = nr;
       clStRein_(st, nr);
@@ -224,6 +225,7 @@ function clStBefehl_(st, b, datei){
       var inh = clStInhalt_(Object.assign({ typ: e.fassungen[e.fassungen.length - 1].typ, titel: e.titel }, b, { nr: nr }));
       if (inh.fehler){ clStMeldung_(st, datei, "ersetzen " + nr + ": " + inh.fehler); return; }
       e.fassungen.push(inh); e.titel = inh.titel || e.titel;
+      if (b.stapeltitel) e.stapeltitel = clKurz_(b.stapeltitel, 120);   // sonst bleibt der Stapel-Titel stehen
       e.stand = "offen"; e.notiz = ""; e.stand_ts = jetzt; e.im_stapel = true;
       pr.p.schluessel[inh.schluessel] = nr;
       if (pr.name === st.projekt) clStRein_(st, nr);
@@ -240,6 +242,10 @@ function clStBefehl_(st, b, datei){
       if (e.stand === "freigegeben"){ e.stand = "offen"; e.stand_ts = jetzt; }
       clStRein_(st, nr);
       if (b.springen === true || b.springen === "ja") st.sprung = { nr: nr, seq: (st.sprung ? st.sprung.seq : 0) + 1, ts: Date.now() };
+    } else if (befehl === "titel"){                  // nur der Titel im Stapel; Fassungen + interner Name bleiben im Verlauf
+      var t = clKurz_(b.stapeltitel || b.titel || "", 120);
+      if (!t){ clStMeldung_(st, datei, "titel " + nr + ": Titel fehlt."); return; }
+      e.stapeltitel = t;
     } else if (befehl === "springen"){
       if (st.stapel.indexOf(nr) < 0){ e.im_stapel = true; clStRein_(st, nr); }
       st.sprung = { nr: nr, seq: (st.sprung ? st.sprung.seq : 0) + 1, ts: Date.now() };
@@ -294,7 +300,7 @@ function clStAktualisieren_(){
 // ---------- Sicht fuer die App ----------
 function clStSicht_(e, projekt){
   var f = e.fassungen[e.fassungen.length - 1] || {};
-  var o = { nr: e.nr, projekt: projekt, typ: f.typ, titel: e.titel || f.titel || "", stand: e.stand || "offen",
+  var o = { nr: e.nr, projekt: projekt, typ: f.typ, titel: e.stapeltitel || e.titel || f.titel || "", stand: e.stand || "offen",
             notiz: e.notiz || "", stand_ts: e.stand_ts || "", fassung: e.fassungen.length,
             v: e.nr + ":" + e.fassungen.length + ":" + (f.ts || ""), aufgabe: e.aufgabe || "" };
   ["text", "link", "tabelle", "anzeige"].forEach(function(k){ if (f[k]) o[k] = f[k]; });
@@ -308,10 +314,10 @@ function clStAlle_(st){
     Object.keys(P.eintraege || {}).forEach(function(nr){
       var e = P.eintraege[nr];
       if (pn !== st.projekt && !e.aufgabe) return;
-      out.push({ nr: nr, projekt: pn, titel: e.titel || "", stand: e.stand, notiz: e.notiz || "", im_stapel: !!e.im_stapel && pn === st.projekt,
+      out.push({ nr: nr, projekt: pn, titel: e.stapeltitel || e.titel || "", intern: e.stapeltitel ? (e.titel || "") : "", stand: e.stand, notiz: e.notiz || "", im_stapel: !!e.im_stapel && pn === st.projekt,
                  aufgabe: e.aufgabe || "", ts: e.stand_ts || e.angelegt || "",
                  fassungen: e.fassungen.map(function(f, i){
-                   return { n: i + 1, ts: f.ts, typ: f.typ,
+                   return { n: i + 1, ts: f.ts, typ: f.typ, titel: f.titel || "",
                             dateien: (f.medien || []).map(function(m){ return { name: m.name, link: m.link }; }),
                             link: f.link ? f.link.url : "" };
                  }) });
@@ -402,7 +408,7 @@ function clStSelbsttest(){
   Logger.log("Aktualisieren %s ms · Projekt %s · seq %s · Stapel %s", t1 - t0, st.projekt, st.seq, JSON.stringify(st.stapel));
   (st.stapel || []).forEach(function(nr){
     var e = P.eintraege[nr];
-    Logger.log("%s | %s | %s | Fassung %s | %s", nr, e.fassungen[e.fassungen.length - 1].typ, e.stand, e.fassungen.length, e.titel);
+    Logger.log("%s | %s | %s | Fassung %s | %s | Stapel: %s", nr, e.fassungen[e.fassungen.length - 1].typ, e.stand, e.fassungen.length, e.titel, e.stapeltitel || "-");
   });
   Logger.log("Meldungen: %s", JSON.stringify((st.meldungen || []).slice(-5).map(function(m){ return m.text; })));
   var t2 = Date.now(); clStAktualisieren_(); Logger.log("Puls ohne Neues: %s ms", Date.now() - t2);

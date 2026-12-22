@@ -72,7 +72,7 @@ function lvStUebernehmen(S){
       if (!lvSt.pinned) lvSt.hinweis = "";
     } else {
       lvSt.pinned = true;                                       // neue Fassung: erst nach dem Weiterwischen zeigen
-      lvSt.hinweis = "Neue Fassung " + neu[i].e.fassung + " ist da – erscheint, wenn du weiter- und zurückwischst.";
+      lvSt.hinweis = neu[i].e.nr + " ist überarbeitet – erscheint, wenn du weiter- und zurückwischst.";
     }
     return;
   }
@@ -188,7 +188,6 @@ function lvStKopf(k, p){
   const tt = dzEl("div", "lvs-titelbox");
   tt.appendChild(dzEl("div", "lvs-titel", String(p.e.titel || "")));
   const meta = [];
-  if (p.e.fassung > 1) meta.push("Fassung " + p.e.fassung);
   (p.e.medien || []).forEach((m, i) => {
     const u = lvHttps(m.link);
     if (!u) return;
@@ -360,11 +359,12 @@ function lvStDateiListe(eintraege){
     z.appendChild(k);
     const info = [e.im_stapel ? "im Stapel" : "nicht im Stapel"];
     if (e.projekt && e.projekt !== (lvSt.server || {}).projekt) info.push(e.projekt);
+    if (e.intern) info.push(e.intern);
     if (e.notiz) info.push("Notiz: " + e.notiz);
     z.appendChild(dzEl("div", "lvs-datei-info", info.join(" · ")));
     (e.fassungen || []).slice().reverse().forEach((fa, i) => {
       const fz = dzEl("div", "lvs-fassung");
-      fz.appendChild(dzEl("span", null, "Fassung " + fa.n + (i === 0 ? " (aktuell)" : "") + " · " + lvUhr(lvMs(fa.ts))));
+      fz.appendChild(dzEl("span", null, "Fassung " + fa.n + (i === 0 ? " (aktuell)" : "") + " · " + lvUhr(lvMs(fa.ts)) + (fa.titel ? " · " + fa.titel : "")));
       (fa.dateien || []).forEach(d => {
         const u = lvHttps(d.link);
         if (!u) return;

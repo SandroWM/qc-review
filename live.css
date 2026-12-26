@@ -231,3 +231,16 @@
 @keyframes lvsAnR{50%{transform:translateX(-14px)}}
 @keyframes lvsAnL{50%{transform:translateX(14px)}}
 @media (prefers-reduced-motion:reduce){ .lv-rein-r,.lv-rein-l,.lv-anschlag-r,.lv-anschlag-l,.lvs-blitz{animation:none} }
+
+/* ===== PC-Ansicht (?pc=1, Leitstand-Unterseite "Claude Live", 2026-12-26) ===== */
+html.pc-breit .lv-wrap{max-width:1500px;padding:14px 28px 60px;gap:16px}
+html.pc-breit .lv-titel{font-size:22px}
+html.pc-breit .lv-fl-vid{max-height:80vh}
+html.pc-breit .lvs-bild img{max-height:80vh}
+html.pc-breit .lvs-koerper{min-height:220px}
+html.pc-breit .lvs-nr{font-size:40px;min-width:70px}
+html.pc-breit .lvs-titel{font-size:18px}
+html.pc-breit .lv-fl-titel{font-size:18px}
+html.pc-breit .lv-fl-text,html.pc-breit .lvs-koerper{font-size:15px}
+html.pc-breit .lv-zeile-titel{font-size:15.5px}
+html.pc-breit .lv-zeile-stand{font-size:14.5px}

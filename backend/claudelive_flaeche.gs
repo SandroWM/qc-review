@@ -204,6 +204,11 @@ function clBrErgebnis_(txt, upd){
   }
   return { status: status, runde: runde, stand: stand };
 }
+// v28 (2026-12-27): alle Zwischenspeicher-Abfragen in einem Rutsch (getAll/putAll statt 2 Abfragen je Datei),
+// Gesamtergebnis 60 s merken, fertige Auftraege nur 3 Tage zurueck (laufende/Fehler weiter 8 Tage).
+// Treffer werden bei jeder Neuberechnung neu abgelegt, damit der 6-h-Zwischenspeicher nicht auf einmal ablaeuft.
+var CL_BR_MERKEN_S = 60;
+var CL_BR_TAGE = 8, CL_BR_TAGE_FERTIG = 3;
 function clBrueckenAufgaben_(){
   var c = cache_(), roh = null;
   try { roh = c.get("cl_br"); } catch(e){}
@@ -213,39 +218,19 @@ function clBrueckenAufgaben_(){
   var erg = clOrdnerKind_("CL_BR_ERG_ID", br, "Ergebnisse");
   var auf = clOrdnerKind_("CL_BR_AUF_ID", br, "Auftraege");
   var erl = auf ? clOrdnerKind_("CL_BR_ERL_ID", auf, "erledigt") : null;
-  var seit = Date.now() - 8 * 864e5;
-  var titelVon = function(id){
-    var k = "clbt_" + id, t = null;
-    try { t = c.get(k); } catch(e){}
-    if (t) return t;
-    var txt = "";
-    [auf, erl].forEach(function(o){
-      if (txt || !o) return;
-      var it = o.getFilesByName(id + ".md");
-      if (it.hasNext()) txt = it.next().getBlob().getDataAsString("UTF-8").slice(0, 3000);
-    });
-    t = clBrTitel_(txt, id);
-    try { c.put(k, t, 21600); } catch(e){}
-    return t;
-  };
+  var jetzt = Date.now(), seit = jetzt - CL_BR_TAGE * 864e5, seitFertig = jetzt - CL_BR_TAGE_FERTIG * 864e5;
+
+  // 1) Dateilisten holen (ohne Zwischenspeicher-Abfragen)
+  var ergF = [], aufF = [];
   if (erg){
     var it = erg.searchFiles("modifiedDate > '" + clRfc_(seit) + "' and trashed = false");
     while (it.hasNext()){
       var f = it.next(), n = f.getName();
       if (!/\.md$/.test(n) || n.indexOf("--") >= 0) continue;
-      var id = n.replace(/\.md$/, ""), upd = f.getLastUpdated().getTime();
+      var id = n.replace(/\.md$/, "");
       if (!/^[A-Za-z0-9_.-]{3,80}$/.test(id)) continue;
-      var pk = "clbe_" + f.getId() + "_" + upd, p = null;
-      try { p = JSON.parse(c.get(pk) || "null"); } catch(e){ p = null; }
-      if (!p){
-        var txt = f.getBlob().getDataAsString("UTF-8");
-        if (!/^#\s*Auftrag\s/.test(txt)) continue;
-        p = clBrErgebnis_(txt, upd);
-        try { c.put(pk, JSON.stringify(p), 21600); } catch(e){}
-      }
-      if (!p.status) continue;
-      out["pc-" + id] = { thema: titelVon(id), chat: "PC-Brücke", status: p.status, stand: p.stand,
-                          ts: new Date(upd).toISOString(), runde: p.runde, quelle: "bruecke" };
+      var upd = f.getLastUpdated().getTime();
+      ergF.push({ f: f, id: id, upd: upd, pk: "clbe_" + f.getId() + "_" + upd });
     }
   }
   if (auf){                                                // noch nicht gestartet (Watcher holt sie gleich)
@@ -253,14 +238,58 @@ function clBrueckenAufgaben_(){
     while (it2.hasNext()){
       var g = it2.next(), gn = g.getName();
       if (!/\.(md|txt)$/.test(gn) || /^[.~]/.test(gn) || g.isTrashed()) continue;
-      var am = /^antwort--(.+?)--/.exec(gn), aid = am ? am[1] : gn.replace(/\.(md|txt)$/, "");
-      var key = "pc-" + aid, alt = out[key];
-      out[key] = { thema: alt ? alt.thema : titelVon(aid), chat: "PC-Brücke", status: "laeuft",
-                   stand: am ? "Deine Rückmeldung ist angekommen, wird gleich bearbeitet." : "Auftrag ist angekommen, startet gleich.",
-                   ts: g.getLastUpdated().toISOString(), runde: g.getLastUpdated().getTime(), quelle: "bruecke" };
+      var am = /^antwort--(.+?)--/.exec(gn);
+      aufF.push({ id: am ? am[1] : gn.replace(/\.(md|txt)$/, ""), antwort: !!am, upd: g.getLastUpdated().getTime() });
     }
   }
-  try { c.put("cl_br", JSON.stringify(out), 15); } catch(e){}
+
+  // 2) Alles, was der Zwischenspeicher schon weiss, in EINER Abfrage
+  var keys = [];
+  ergF.forEach(function(x){ keys.push(x.pk, "clbt_" + x.id); });
+  aufF.forEach(function(x){ keys.push("clbt_" + x.id); });
+  var hit = {};
+  for (var i = 0; i < keys.length; i += 100){
+    try { var teil = c.getAll(keys.slice(i, i + 100)); Object.keys(teil).forEach(function(k){ hit[k] = teil[k]; }); } catch(e){}
+  }
+  var neuAblegen = {};
+  var titelVon = function(id){
+    var k = "clbt_" + id;
+    if (hit[k]){ neuAblegen[k] = hit[k]; return hit[k]; }
+    var txt = "";
+    [auf, erl].forEach(function(o){
+      if (txt || !o) return;
+      var it3 = o.getFilesByName(id + ".md");
+      if (it3.hasNext()) txt = it3.next().getBlob().getDataAsString("UTF-8").slice(0, 3000);
+    });
+    var t = clBrTitel_(txt, id);
+    hit[k] = neuAblegen[k] = t;
+    return t;
+  };
+
+  // 3) Ergebnisdateien: nur bei unbekanntem Stand die Datei lesen
+  ergF.forEach(function(x){
+    var p = null;
+    if (hit[x.pk]){ try { p = JSON.parse(hit[x.pk]); } catch(e){ p = null; } }
+    if (!p){
+      var txt = x.f.getBlob().getDataAsString("UTF-8");
+      p = /^#\s*Auftrag\s/.test(txt) ? clBrErgebnis_(txt, x.upd) : { status: "" };
+    }
+    neuAblegen[x.pk] = JSON.stringify(p);
+    if (!p.status) return;
+    if (p.status === "fertig" && x.upd < seitFertig) return;   // alte fertige Auftraege nicht mehr zeigen
+    out["pc-" + x.id] = { thema: titelVon(x.id), chat: "PC-Brücke", status: p.status, stand: p.stand,
+                          ts: new Date(x.upd).toISOString(), runde: p.runde, quelle: "bruecke" };
+  });
+  aufF.forEach(function(x){
+    var key = "pc-" + x.id, alt = out[key];
+    out[key] = { thema: alt ? alt.thema : titelVon(x.id), chat: "PC-Brücke", status: "laeuft",
+                 stand: x.antwort ? "Deine Rückmeldung ist angekommen, wird gleich bearbeitet." : "Auftrag ist angekommen, startet gleich.",
+                 ts: new Date(x.upd).toISOString(), runde: x.upd, quelle: "bruecke" };
+  });
+
+  // 4) Einzelstaende (neu + Treffer, verlaengert die Haltezeit) und Gesamtergebnis ablegen
+  try { if (Object.keys(neuAblegen).length) c.putAll(neuAblegen, 21600); } catch(e){}
+  try { c.put("cl_br", JSON.stringify(out), CL_BR_MERKEN_S); } catch(e){}
   return out;
 }
 // Bruecken-Zeilen in die Aufgaben aus claude-live.json einmischen (die eigene Meldung der Sitzung gewinnt,

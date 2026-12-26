@@ -116,6 +116,7 @@ function ejLage_(os, heute){
 // ======================= Claude Live =======================
 function clGet(body){
   if (!clIstAdmin_(body)) return { ok:false, error:"Nur Admin." };
+  var t0 = Date.now();
   var os = clOsData_();
   if (!os) return { ok:false, error:"os-data-Ordner nicht im Drive gefunden." };
   var f = dzFileInFolder_("CL_FILE_ID", os, CL_DATEI);
@@ -129,7 +130,7 @@ function clGet(body){
            feed: feed.slice(0, CL_FEED_MAX), feed_gesamt: feed.length,
            aufgaben: clAufgabenMischen_(clObj_(d.aufgaben) || {}),   // + PC-Bruecke (claudelive_flaeche.gs)
            ausblenden: Array.isArray(cfg.ausblenden) ? cfg.ausblenden.map(String) : [],
-           journal: ejLage_(os, heute) };
+           journal: ejLage_(os, heute), dauer_ms: Date.now() - t0 };   // dauer_ms: Messwert (v28)
 }
 
 // Ein Medium (Bild/Video/Anhang) aus os-data/claude-live-media holen. Kleine Bilder/Videos kommen

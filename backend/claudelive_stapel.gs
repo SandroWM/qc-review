@@ -417,3 +417,26 @@ function clStSelbsttest(){
   Logger.log("Meldungen: %s", JSON.stringify((st.meldungen || []).slice(-5).map(function(m){ return m.text; })));
   var t2 = Date.now(); clStAktualisieren_(); Logger.log("Puls ohne Neues: %s ms", Date.now() - t2);
 }
+
+// ---------- Zeitausloeser (v28, 2026-12-27): Befehle alle 5 min einlesen, auch wenn Claude Live nirgends offen ist ----------
+// Kein doppeltes Verarbeiten: clStAktualisieren_ arbeitet unter ScriptLock und fuehrt "verarbeitet" (Datei-IDs),
+// egal ob der Puls der Seite oder dieser Ausloeser zuerst kommt. Waermt nebenbei die Aufgabenliste vor.
+// EINRICHTEN (einmalig, braucht die Google-Freigabe "script.scriptapp" = Ausloeser verwalten):
+//   1. appsscript.json: "https://www.googleapis.com/auth/script.scriptapp" in oauthScopes ergaenzen, clasp push
+//   2. im Apps-Script-Editor clStTaktEinrichten ausfuehren und "Zulassen" klicken
+//   3. neue Web-App-Version bereitstellen (gleiche Bereitstellungs-ID, Live-URL bleibt)
+// Abschalten: clStTaktAus ausfuehren.
+function clStTakt(){
+  try { clStAktualisieren_(); } catch(e){ console.warn("clStTakt Stapel: " + e); }
+  try { cache_().remove("cl_br"); clBrueckenAufgaben_(); } catch(e){ console.warn("clStTakt Aufgaben: " + e); }
+}
+function clStTaktEinrichten(){
+  clStTaktAus();
+  ScriptApp.newTrigger("clStTakt").timeBased().everyMinutes(5).create();
+  Logger.log("Zeitausloeser clStTakt alle 5 min eingerichtet.");
+}
+function clStTaktAus(){
+  ScriptApp.getProjectTriggers().forEach(function(t){
+    if (t.getHandlerFunction() === "clStTakt") ScriptApp.deleteTrigger(t);
+  });
+}

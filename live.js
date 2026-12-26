@@ -77,6 +77,7 @@ async function liveMount(){
   if (!v) return;
   lvStop();
   try { lv.grenze = Number(localStorage.getItem("qc_live_gesehen")) || 0; } catch(e){ lv.grenze = 0; }
+  if (!lv.daten) lvGemerktLaden();
   lv.sigListe = ""; lvSt.gebaut = "";
   lvRender();
   lvPuls();
@@ -102,13 +103,28 @@ function lvStop(){
 }
 window.liveMount = liveMount;
 
+/* Gemerkter Stand (2026-12-27): die Liste steht sofort mit dem letzten Stand da ("Stand von …") und frischt
+   im Hintergrund auf. Speicher leer, voll oder gesperrt (privates Fenster) -> wie bisher "Lade Aufgaben …". */
+const LV_GEMERKT = "qc_live_stand_v1";
+function lvGemerktLaden(){
+  try {
+    const g = JSON.parse(localStorage.getItem(LV_GEMERKT) || "null");
+    if (g && g.r && g.r.ok && Number(g.ts) > 0){ lv.daten = g.r; lv.geladen = Number(g.ts); lv.gemerkt = Number(g.ts); }
+  } catch(e){}
+}
+function lvGemerktSichern(r){
+  try { localStorage.setItem(LV_GEMERKT, JSON.stringify({ ts: Date.now(), r: r })); }
+  catch(e){ try { localStorage.removeItem(LV_GEMERKT); } catch(e2){} }
+}
 async function lvLaden(){
   if (lv.laedt) return;
   lv.laedt = true;
+  if (lv.gemerkt && state.mode === "live") lvRenderKopf();
   try {
     const r = await lvApi("cl_get");
     if (r && r.ok){
-      lv.daten = r; lv.fehler = ""; lv.geladen = Date.now();
+      lv.daten = r; lv.fehler = ""; lv.geladen = Date.now(); lv.gemerkt = 0;
+      if (!CONFIG.DEMO_MODE) lvGemerktSichern(r);
       const neuste = (r.feed || []).reduce((m, it) => Math.max(m, lvMs(it.ts)), 0);
       if (neuste){ try { localStorage.setItem("qc_live_gesehen", String(Math.max(neuste, lv.grenze))); } catch(e){} }
     } else lv.fehler = (r && r.error) || "Unbekannter Fehler";
@@ -174,7 +190,9 @@ function lvRenderKopf(){
   b.onclick = () => { lvPuls(); lvLaden(); };
   z.appendChild(b);
   k.appendChild(z);
-  if (lv.fehler && lv.daten) k.appendChild(dzEl("div", "dz-warn lv-klein", "Liste nicht aktualisiert (" + lv.fehler + ") – du siehst den letzten Stand."));
+  const von = lv.geladen ? " von " + lvUhr(lv.geladen) : "";
+  if (lv.fehler && lv.daten) k.appendChild(dzEl("div", "dz-warn lv-klein", "Liste nicht aktualisiert (" + lv.fehler + ") – du siehst den Stand" + von + "."));
+  else if (lv.gemerkt) k.appendChild(dzEl("div", "dz-mini lv-klein lv-gemerkt", "Stand" + von + (lv.laedt ? " · wird aufgefrischt …" : "")));
 }
 
 // Ein Medium der Live-Flaeche in Teilen laden (parallel), als Blob-URL im Speicher halten.

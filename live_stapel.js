@@ -128,7 +128,7 @@ function lvStRender(){
   if (!box) return;
   lvStHooks(box);
   const p = lvSt.akt, S = lvSt.server;
-  const sig = JSON.stringify([p ? [p.e.v, p.teil, p.e.stand, p.e.notiz] : null, lvSt.idx, lvSt.liste.length, lvSt.hinweis,
+  const sig = JSON.stringify([p ? [p.e.v, p.teil, p.e.stand, p.e.notiz, p.e.bereich] : null, lvSt.idx, lvSt.liste.length, lvSt.hinweis,
                               lvSt.raus, lvSt.meldung && lvSt.meldung.ts, lvSt.zeigeDateien, lvSt.alleSig, !!lv.pulsOk, S && S.projekt]);
   if (sig === lvSt.gebaut && !lvSt.standBlitz) return;
   lvSt.gebaut = sig;
@@ -180,7 +180,9 @@ function lvStKopf(k, p){
   z1.appendChild(zur);
   z1.appendChild(dzEl("span", "lvs-pos", pos));
   z1.appendChild(vor);
-  if (lvSt.server && lvSt.server.projekt) z1.appendChild(dzEl("span", "lvs-projekt", lvSt.server.projekt));
+  // 26.12.: oben rechts der Bereich DIESES Eintrags (z. B. Einkauf), nicht mehr der Projektname des ganzen Stapels
+  // (der stand bei allen 14 Eintraegen auf "Exasync für Bodo"). Ohne Bereich bleibt die Ecke leer.
+  if (p && p.e && p.e.bereich) z1.appendChild(dzEl("span", "lvs-projekt", p.e.bereich));
   k.appendChild(z1);
   if (!p) return;
   const z2 = dzEl("div", "lvs-zeile2");
@@ -358,7 +360,7 @@ function lvStDateiListe(eintraege){
     k.appendChild(dzEl("span", "lvs-stand lvs-stand-" + st.k + " lvs-stand-klein", st.t));
     z.appendChild(k);
     const info = [e.im_stapel ? "im Stapel" : "nicht im Stapel"];
-    if (e.projekt && e.projekt !== (lvSt.server || {}).projekt) info.push(e.projekt);
+    if (e.bereich) info.push(e.bereich);
     if (e.intern) info.push(e.intern);
     if (e.notiz) info.push("Notiz: " + e.notiz);
     z.appendChild(dzEl("div", "lvs-datei-info", info.join(" · ")));

@@ -204,6 +204,8 @@ function clStBefehl_(st, b, datei){
       if (x.aufgabe || b.aufgabe) e.aufgabe = clKurz_(x.aufgabe || b.aufgabe, 80);
       e.titel = inh.titel || e.titel || "";
       if (x.stapeltitel || b.stapeltitel) e.stapeltitel = clKurz_(x.stapeltitel || b.stapeltitel, 120);
+      var bx = x.bereich !== undefined ? x.bereich : b.bereich;          // 26.12.: Bereich je Eintrag (Wuensche Management, Einkauf …)
+      if (bx !== undefined && bx !== null) e.bereich = clKurz_(String(bx).trim(), 40);
       e.im_stapel = true;
       P.schluessel[inh.schluessel] = nr;
       clStRein_(st, nr);
@@ -246,6 +248,8 @@ function clStBefehl_(st, b, datei){
       var t = clKurz_(b.stapeltitel || b.titel || "", 120);
       if (!t){ clStMeldung_(st, datei, "titel " + nr + ": Titel fehlt."); return; }
       e.stapeltitel = t;
+    } else if (befehl === "bereich"){               // 26.12.: Kennzeichnung oben rechts; leer = keine (statt falsch)
+      e.bereich = clKurz_(String(b.bereich || b.titel || "").trim(), 40);
     } else if (befehl === "springen"){
       if (st.stapel.indexOf(nr) < 0){ e.im_stapel = true; clStRein_(st, nr); }
       st.sprung = { nr: nr, seq: (st.sprung ? st.sprung.seq : 0) + 1, ts: Date.now() };
@@ -302,7 +306,7 @@ function clStSicht_(e, projekt){
   var f = e.fassungen[e.fassungen.length - 1] || {};
   var o = { nr: e.nr, projekt: projekt, typ: f.typ, titel: e.stapeltitel || e.titel || f.titel || "", stand: e.stand || "offen",
             notiz: e.notiz || "", stand_ts: e.stand_ts || "", fassung: e.fassungen.length,
-            v: e.nr + ":" + e.fassungen.length + ":" + (f.ts || ""), aufgabe: e.aufgabe || "" };
+            v: e.nr + ":" + e.fassungen.length + ":" + (f.ts || ""), aufgabe: e.aufgabe || "", bereich: e.bereich || "" };
   ["text", "link", "tabelle", "anzeige"].forEach(function(k){ if (f[k]) o[k] = f[k]; });
   o.medien = (f.medien || []).map(function(m){ return m; });
   return o;
@@ -315,7 +319,7 @@ function clStAlle_(st){
       var e = P.eintraege[nr];
       if (pn !== st.projekt && !e.aufgabe) return;
       out.push({ nr: nr, projekt: pn, titel: e.stapeltitel || e.titel || "", intern: e.stapeltitel ? (e.titel || "") : "", stand: e.stand, notiz: e.notiz || "", im_stapel: !!e.im_stapel && pn === st.projekt,
-                 aufgabe: e.aufgabe || "", ts: e.stand_ts || e.angelegt || "",
+                 aufgabe: e.aufgabe || "", bereich: e.bereich || "", ts: e.stand_ts || e.angelegt || "",
                  fassungen: e.fassungen.map(function(f, i){
                    return { n: i + 1, ts: f.ts, typ: f.typ, titel: f.titel || "",
                             dateien: (f.medien || []).map(function(m){ return { name: m.name, link: m.link }; }),

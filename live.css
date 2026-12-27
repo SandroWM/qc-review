@@ -264,6 +264,9 @@
 .lvs-kurz{max-height:45vh;overflow:hidden;-webkit-mask-image:linear-gradient(#000 78%,transparent);mask-image:linear-gradient(#000 78%,transparent)}
 .lvs-ganz{align-self:flex-start}
 /* Text mit einfachem Markdown */
+.lvs-text{display:flex;flex-direction:column;gap:8px}
+.lv-fl-text .lv-tab-wrap{white-space:normal}
+.lv-fl-text .lv-tab td{min-width:132px}
 .lvs-h{font-weight:700;font-size:1.07em}
 .lvs-abs{margin-top:.7em}
 .lvs-li{display:flex;gap:6px;margin-top:4px}

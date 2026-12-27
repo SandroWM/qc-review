@@ -313,26 +313,48 @@ function lvStKuerzen(k, el){
   b.onclick = () => { b.textContent = el.classList.toggle("lvs-kurz") ? "Ganz lesen" : "Weniger zeigen"; };
   k.appendChild(b);
 }
-// Text aus .md/.txt: Ueberschrift, Liste, **fett**, `Code` und https-Links als DOM (nie als HTML). Alles andere bleibt, wie es ist.
+// Text aus .md/.txt: Ueberschrift, Liste, Tabelle, **fett**, `Code` und https-Links als DOM (nie als HTML). Alles andere bleibt, wie es ist.
 function lvStInline(el, s){
-  const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|https:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]/g;
+  const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+|[^\s():]+)\)|https:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]/g;
   let ab = 0, m;
   while ((m = re.exec(s))){
     if (m.index > ab) el.appendChild(document.createTextNode(s.slice(ab, m.index)));
     if (m[1]){ const b = dzEl("b"); lvStInline(b, m[1]); el.appendChild(b); }
     else if (m[2]) el.appendChild(dzEl("code", "", m[2]));
+    else if (m[4] && !/^https:/.test(m[4])) el.appendChild(document.createTextNode(m[3]));   // Verweis auf eine andere Datei: nur der Name
     else el.appendChild(lvDriveLink(m[4] || m[0], m[3] || m[0]));
     ab = m.index + m[0].length;
   }
   if (ab < s.length) el.appendChild(document.createTextNode(s.slice(ab)));
 }
+const LV_ST_TABZEILE = /^\s*\|.*\|\s*$/;
+function lvStTextTabelle(zeilen){
+  const teilen = z => z.trim().slice(1, -1).replace(/\\\|/g, "\u0001").split("|").map(s => s.replace(/\u0001/g, "|").trim());
+  let r = zeilen.map(teilen), kopf = null;
+  if (r.length > 1 && r[1].every(s => /^:?-+:?$/.test(s))){ kopf = r[0]; r = r.slice(2); }
+  const w = dzEl("div", "lv-tab-wrap"), tab = dzEl("table", "lv-tab"), tb = dzEl("tbody");
+  const reihe = (z, tag) => { const tr = dzEl("tr"); z.forEach(s => { const c = dzEl(tag); lvStInline(c, s); tr.appendChild(c); }); return tr; };
+  if (kopf){ const th = dzEl("thead"); th.appendChild(reihe(kopf, "th")); tab.appendChild(th); }
+  r.forEach(z => tb.appendChild(reihe(z, "td")));
+  tab.appendChild(tb); w.appendChild(tab);
+  return w;
+}
 function lvStText(text, titel){
   const box = dzEl("div", "lv-text lv-fl-text"), kern = s => String(s || "").replace(/[*`#\s]+/g, " ").trim().toLowerCase();
+  const zeilen = String(text).replace(/\r/g, "").split("\n");
   let abstand = false;
-  String(text).replace(/\r/g, "").split("\n").forEach(z => {
-    if (!z.trim() || /^\s*([-*_])\1{2,}\s*$/.test(z)){ abstand = !!box.firstChild; return; }
+  for (let i = 0; i < zeilen.length; i++){
+    const z = zeilen[i];
+    if (!z.trim() || /^\s*([-*_])\1{2,}\s*$/.test(z)){ abstand = !!box.firstChild; continue; }
+    if (LV_ST_TABZEILE.test(z)){
+      const ab = i;
+      while (i + 1 < zeilen.length && LV_ST_TABZEILE.test(zeilen[i + 1])) i++;
+      const tab = lvStTextTabelle(zeilen.slice(ab, i + 1));
+      tab.classList.add("lvs-abs"); box.appendChild(tab); abstand = true;
+      continue;
+    }
     const h = /^ {0,3}#{1,6}\s+(.+)$/.exec(z), l = /^(\s*)([-*•]|\d{1,3}[.)])\s+(.+)$/.exec(z);
-    if (h && !box.firstChild && kern(h[1]) === kern(titel)) return;            // steht schon als Titel darueber
+    if (h && !box.firstChild && kern(h[1]) === kern(titel)) continue;           // steht schon als Titel darueber
     const el = dzEl("div", h ? "lvs-h" : l ? "lvs-li" + (l[1].length > 1 ? " lvs-li-2" : "") : "");
     let ziel = el;
     if (l){ el.appendChild(dzEl("span", "lvs-li-z", /\d/.test(l[2]) ? l[2] : "•")); ziel = dzEl("span"); el.appendChild(ziel); }
@@ -340,8 +362,27 @@ function lvStText(text, titel){
     if (abstand) el.classList.add("lvs-abs");
     abstand = false;
     box.appendChild(el);
-  });
+  }
   return box;
+}
+// Die Antwort traegt hoechstens 4.000 Zeichen Text (gekuerzt endet er auf „…“). Laengere Dateien hier ganz nachladen, nie still abbrechen.
+function lvStTextKarte(k, e){
+  const m = (e.medien || [])[0], w = dzEl("div", "lvs-text"), t = String(e.text);
+  k.appendChild(w);
+  lvStKuerzen(w, lvStText(t, e.titel));
+  if (t.length < 3990 || !/…$/.test(t)) return;
+  const hin = dzEl("div", "dz-mini lv-klein lvs-rest", m ? "Das ist der Anfang, der Rest wird geladen …" : "Das ist nur der Anfang. Der Text war zu lang für die Seite.");
+  w.appendChild(hin);
+  if (!m) return;
+  lvDatei(m).then(u => { lvStMerke(m.id); return fetch(u); }).then(r => r.text()).then(ganz => {
+    if (!w.isConnected) return;
+    const auf = !!w.querySelector(".lvs-ganz") && !w.querySelector(".lvs-kurz");
+    lvStOhneRuck(() => {
+      dzClear(w);
+      lvStKuerzen(w, lvStText(ganz, e.titel));
+      const b = auf && w.querySelector(".lvs-ganz"); if (b) b.click();
+    });
+  }).catch(() => { hin.className = "dz-warn lv-klein lvs-rest"; hin.textContent = "Das ist nur der Anfang, der Rest ließ sich nicht laden. Den ganzen Text öffnest du oben über „Drive“."; });
 }
 function lvStKoerper(k, p){
   const e = p.e, m = e.medien || [];
@@ -368,7 +409,7 @@ function lvStKoerper(k, p){
     k.appendChild(t);
   }
   if (e.typ === "tabelle" && e.tabelle){ const t = lvTabelle(e.tabelle); if (t) lvStKuerzen(k, t); }
-  if (e.text) lvStKuerzen(k, lvStText(e.text, e.titel));
+  if (e.text) lvStTextKarte(k, e);
   if (e.link){
     const url = lvHttps(e.link.url);
     if (url){

@@ -1,18 +1,24 @@
-/* Claude Live — Review-Stapel zum Wischen (2026-12-22). Laedt nach live.js.
-   Oben in Claude Live: Eintraege (Video, Bild, Bildvergleich, Link, Tabelle, Text) mit fester Nummer (M1, M2 …),
-   Titel, Stand (offen / freigegeben / aendern + Notiz) und Position "2 von 5". Wischen links/rechts (am PC
+/* Claude Live — Entscheidungen zum Wischen (Review-Stapel, 2026-12-22). Laedt nach live.js.
+   Regel von Sandro (27.12.2026): Ganz oben steht NUR, was er entscheiden muss, also Eintraege mit einer Frage in einem
+   Satz (Feld frage), nach Dringlichkeit: Frist zuerst, dann am laengsten wartend. Die Reihenfolge kommt fertig vom
+   Backend. Ist nichts zu entscheiden, verschwindet der Block ganz.
+   Eintraege ohne Frage stehen bei ihrer Aufgabe und unten unter "Alle Dateien", nie oben. Ausnahme "Zeig mir …"
+   (zeigen/springen): 15 Minuten eingeblendet, mit "Schließen", zaehlt nicht als Entscheidung.
+   Eintrag = Video, Bild, Bildvergleich, Link, Tabelle oder Text mit fester Nummer (M1, M2 …). Wischen links/rechts (am PC
    Pfeiltasten oder ‹ ›). Beim Weiterwischen stoppt das Video. Ueber dem Videoregler (unterer Rand) wird
    nicht gewischt, damit Spulen und Wischen sich nicht stoeren.
-   Die Ansicht springt nie weg: Wird der offene Eintrag ersetzt, freigegeben oder entfernt, bleibt er stehen
-   (mit Hinweis), bis Sandro weiterwischt. Nur der Befehl "springen" bewegt die Ansicht absichtlich.
-   Backend: cl_puls (Stapel + "alle" Eintraege mit Fassungen) / cl_datei (Medien in Teilen).
+   Die Ansicht springt nie weg: Kommt eine neue Fassung, bleibt die offene stehen (Hinweis antippen zeigt die neue).
+   Entschiedenes zeigt kurz den neuen Stand und faellt dann heraus, aber nie mitten in einem laufenden Video.
+   Nur der Befehl "springen" bewegt die Ansicht absichtlich.
+   Backend: cl_puls (Entscheidungen, Gezeigtes, "alle" Eintraege mit Fassungen) / cl_datei (Medien in Teilen).
    Die Seite meldet bei jedem Puls die gerade offene Nummer (Backend schreibt PC-Bruecke/Live/_gerade-offen.json).
    XSS-Politik: nur textContent, Links nur https, Medien als Blob-URL. */
 
-const lvSt = { server: null, liste: [], idx: 0, akt: null, pinned: false, raus: false, idxRaus: 0, hinweis: "",
+const LV_ST_GEMERKT = "qc_live_stapel_v1", LV_ST_ZU = "qc_live_zu_v1", LV_ST_RAUS_MS = 7000;
+const lvSt = { server: null, liste: [], idx: 0, akt: null, pinned: false, raus: false, idxRaus: 0, rausSeit: 0, hinweis: "",
                sprungSeq: -1, seq: -1, alle: [], alleSig: "", zeit: {}, anzeige: {}, gebaut: "", koerper: "",
-               standBlitz: false, richtung: 0, video: null, zeigeDateien: false, blobs: [], hooked: false, meldung: null,
-               hin: false, beob: null };
+               standBlitz: false, richtung: 0, video: null, blobs: [], hooked: false, gemerkt: false, merkText: "",
+               zu: { seq: 0, ids: [] }, hin: false, beob: null };
 
 /* ---------- Puls (alle 3 s) ---------- */
 async function lvPuls(){
@@ -24,29 +30,62 @@ async function lvPuls(){
     const extra = { seq: lvSt.seq, offen: o ? { nr: o.e.nr, projekt: o.e.projekt, v: o.e.v } : { nr: null, projekt: lvSt.server ? lvSt.server.projekt : "" } };
     r = await lvApi("cl_puls", extra);
     if (r && r.ok){
-      lv.pulsOk = Date.now(); lv.flFehler = r.fehler || "";
+      lv.pulsOk = Date.now(); lv.pulsAus = 0; lv.flFehler = r.fehler || "";
       if (r.alle){ lvSt.alle = r.alle; lvSt.alleSig = String(r.stapel ? r.stapel.seq : 0) + ":" + r.alle.length; }
-      if (r.stapel){ lvSt.seq = r.stapel.seq; lvStUebernehmen(r.stapel); }
+      if (r.stapel){ lvSt.seq = r.stapel.seq; lvStUebernehmen(r.stapel); lvStNachziehen(); }
       if (r.cl_stand && lv.clStand && r.cl_stand !== lv.clStand) lvLaden();
       if (r.cl_stand) lv.clStand = r.cl_stand;
     } else lv.flFehler = (r && r.error) || "Puls fehlgeschlagen";
   } catch(err){ lv.flFehler = lvFehlerText(err); }
   finally { lv.pulst = false; }
+  if (!(r && r.ok) && !lv.pulsAus) lv.pulsAus = Date.now();
   if (state.mode === "live"){ lvRender(); lvStHin(); }
 }
-// Der Stapel steht seit 27.12.2026 unter den Listen: "springen"/"zeigen" holt ihn deshalb auch ins Bild.
-// Sind die Listen noch nicht geladen, erst danach (sonst schieben sie ihn gleich wieder weg).
+// "springen"/"zeigen" holt den Block ins Bild, auch wenn Sandro gerade weiter unten liest.
 function lvStHin(){
   const box = $("lv-stapel");
-  if (!lvSt.hin || !box || (!lv.daten && !lv.fehler)) return;
+  if (!lvSt.hin || !box) return;
   lvSt.hin = false;
   const leiste = document.querySelector(".topbar");            // klebt oben, am Handy hoeher als am PC
   box.style.scrollMarginTop = ((leiste ? leiste.offsetHeight : 0) + 10) + "px";
   box.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
+/* ---------- Was steht oben? ---------- */
+function lvStId(e){ return e.projekt + "|" + e.nr; }           // Nummern gelten je Projekt
+function lvStSprungNr(S){ return S && S.sprung ? Number(S.sprung.seq) || 0 : 0; }
+function lvStOben(S){                                         // Entscheidungen (nur mit Frage), dahinter Gezeigtes
+  const zu = lvSt.zu.seq === lvStSprungNr(S) ? lvSt.zu.ids : [];
+  return (S.eintraege || []).filter(e => e.frage).concat((S.gezeigt || []).filter(e => zu.indexOf(lvStId(e)) < 0));
+}
+function lvStSchliessen(e){                                   // Gezeigtes wegklicken; gilt, bis wieder etwas gezeigt wird
+  const seq = lvStSprungNr(lvSt.server);
+  if (lvSt.zu.seq !== seq) lvSt.zu = { seq: seq, ids: [] };
+  lvSt.zu.ids.push(lvStId(e));
+  try { sessionStorage.setItem(LV_ST_ZU, JSON.stringify(lvSt.zu)); } catch(x){}
+  lvSt.liste = lvStSeiten(lvStOben(lvSt.server || {}));
+  lvStGehe(lvSt.idx, 0);
+}
+// Letzte Entscheidungen im Geraet merken: beim Oeffnen stehen sie sofort da, statt nach 2 s alles nach unten zu schieben.
+function lvStMerken(S){
+  if (CONFIG.DEMO_MODE && !window.lvDemoMerken) return;
+  const t = JSON.stringify({ projekt: S.projekt, eintraege: (S.eintraege || []).filter(e => e.frage) });
+  if (t === lvSt.merkText) return;
+  lvSt.merkText = t;
+  try { localStorage.setItem(LV_ST_GEMERKT, t); } catch(e){ try { localStorage.removeItem(LV_ST_GEMERKT); } catch(e2){} }
+}
+function lvStGemerktLaden(){
+  try { const z = JSON.parse(sessionStorage.getItem(LV_ST_ZU) || "null"); if (z && Array.isArray(z.ids)) lvSt.zu = z; } catch(e){}
+  try {
+    const S = JSON.parse(localStorage.getItem(LV_ST_GEMERKT) || "null");
+    if (!S || !Array.isArray(S.eintraege) || !S.eintraege.length) return;
+    lvSt.server = S; lvSt.gemerkt = true;
+    lvSt.liste = lvStSeiten(lvStOben(S)); lvSt.idx = 0; lvSt.akt = lvSt.liste[0] || null;
+  } catch(e){}
+}
+
 /* ---------- Seiten: ein Eintrag = eine Seite; Bildvergleich "nacheinander" = zwei Seiten (M2a, M2b) ---------- */
-function lvStModus(e){ return lvSt.anzeige[e.nr] || e.anzeige || "nebeneinander"; }
+function lvStModus(e){ return lvSt.anzeige[lvStId(e)] || e.anzeige || "nebeneinander"; }
 function lvStSeiten(eintraege){
   const out = [];
   (eintraege || []).forEach(e => {
@@ -56,48 +95,62 @@ function lvStSeiten(eintraege){
   });
   return out;
 }
-function lvStGleich(a, b){ return a && b && a.e.nr === b.e.nr && a.teil === b.teil; }
-function lvStStandAus(nr){ const x = (lvSt.alle || []).find(a => a.nr === nr && a.projekt === (lvSt.server || {}).projekt); return x || null; }
+function lvStGleich(a, b){ return a && b && lvStId(a.e) === lvStId(b.e) && a.teil === b.teil; }
+function lvStStandAus(e){ return (lvSt.alle || []).find(a => lvStId(a) === lvStId(e)) || null; }
 
 function lvStUebernehmen(S){
-  const alteListe = lvSt.liste;
-  lvSt.server = S; lvSt.meldung = S.meldung || null;
-  const neu = lvStSeiten(S.eintraege);
+  const alteListe = lvSt.liste, still = lvSt.gemerkt;          // still = bisher nur der gemerkte Stand: ohne Hinweis ersetzen
+  lvSt.gemerkt = false;
+  lvSt.server = S;
+  lvStMerken(S);
+  const neu = lvStSeiten(lvStOben(S));
   if (S.sprung && S.sprung.seq !== lvSt.sprungSeq){            // Befehl "springen" (oder "zeigen"): absichtlich hinbewegen
     const erstes = lvSt.sprungSeq === -1;
     lvSt.sprungSeq = S.sprung.seq;
     if (!erstes || (Date.now() - Number(S.sprung.ts || 0)) < 120000){
-      const i = neu.findIndex(p => p.e.nr === S.sprung.nr);
+      const i = neu.findIndex(p => p.e.nr === S.sprung.nr && (!S.sprung.projekt || p.e.projekt === S.sprung.projekt));
       if (i >= 0){ lvSt.liste = neu; lvStGehe(i, 0); lvSt.hin = true; return; }
     }
   }
-  const akt = lvSt.akt;
+  const akt = lvSt.akt, i = akt ? neu.findIndex(p => lvStGleich(p, akt)) : -1;
   lvSt.liste = neu;
-  if (!akt){ lvSt.idx = Math.min(lvSt.idx, Math.max(0, neu.length - 1)); lvSt.akt = neu[lvSt.idx] || null; lvSt.pinned = lvSt.raus = false; lvSt.hinweis = ""; return; }
-  const i = neu.findIndex(p => lvStGleich(p, akt));
+  if (!akt || (still && (i < 0 || !lvSt.idx))){                // nichts offen oder gerade erst geoeffnet: das Dringendste
+    lvSt.idx = 0; lvSt.akt = neu[0] || null; lvSt.pinned = lvSt.raus = false; lvSt.hinweis = "";
+    return;
+  }
   if (i >= 0){
     lvSt.idx = i; lvSt.raus = false;
     if (neu[i].e.v === akt.e.v){
       if (neu[i].e.stand !== akt.e.stand || neu[i].e.notiz !== akt.e.notiz) lvSt.standBlitz = true;
-      lvSt.akt = neu[i];
-      if (!lvSt.pinned) lvSt.hinweis = "";
+      lvSt.akt = neu[i]; lvSt.pinned = false; lvSt.hinweis = "";
     } else {
-      lvSt.pinned = true;                                       // neue Fassung: erst nach dem Weiterwischen zeigen
-      lvSt.hinweis = neu[i].e.nr + " ist überarbeitet – erscheint, wenn du weiter- und zurückwischst.";
+      lvSt.pinned = true;                                       // neue Fassung: erst auf Antippen oder nach dem Weiterwischen
+      lvSt.hinweis = neu[i].e.nr + " ist überarbeitet. Antippen zeigt die neue Fassung.";
     }
     return;
   }
-  // offener Eintrag ist nicht mehr im Stapel (freigegeben/entfernt): stehen lassen, beim Weiterwischen raus
-  const pos = alteListe.slice(0, Math.max(0, alteListe.findIndex(p => lvStGleich(p, akt))))
-    .filter(p => neu.some(q => lvStGleich(q, p))).length;
-  const info = lvStStandAus(akt.e.nr);
+  // Der offene Eintrag steht nicht mehr oben (entschieden, bei jemand anderem, herausgenommen): kurz mit Grund stehen lassen
+  const info = lvStStandAus(akt.e), k = alteListe.findIndex(p => lvStGleich(p, akt));
+  if (!lvSt.raus){
+    lvSt.idxRaus = alteListe.slice(0, Math.max(0, k)).filter(p => neu.some(q => lvStGleich(q, p))).length;
+    lvSt.rausSeit = akt.e.nur_zeigen && !(info && info.stand !== akt.e.stand) ? 0 : Date.now();   // Einblendung abgelaufen: sofort weg
+  }
   if (info && (info.stand !== akt.e.stand || info.notiz !== akt.e.notiz)){
     lvSt.akt = { e: Object.assign({}, akt.e, { stand: info.stand, notiz: info.notiz }), teil: akt.teil };
     lvSt.standBlitz = true;
   }
-  if (!lvSt.raus) lvSt.idxRaus = pos;
-  lvSt.raus = true; lvSt.pinned = true;
-  lvSt.hinweis = (info && info.stand === "freigegeben") ? "Freigegeben – fällt beim Weiterwischen aus dem Stapel." : "Aus dem Stapel genommen – fällt beim Weiterwischen raus.";
+  lvSt.raus = lvSt.pinned = true;
+  lvSt.hinweis = !info ? "Herausgenommen."
+    : info.stand === "freigegeben" ? "Freigegeben, fällt gleich heraus."
+    : info.stand === "aendern" ? "Wird geändert und kommt danach wieder nach oben."
+    : info.auf ? "Liegt jetzt bei " + info.auf + ", fällt gleich heraus."
+    : "Herausgenommen, steht weiter unter „Alle Dateien“.";
+}
+// Entschiedenes faellt nach ein paar Sekunden von selbst heraus, aber nie mitten in einem laufenden Video
+function lvStNachziehen(){
+  const v = lvSt.video;
+  if (!lvSt.raus || Date.now() - lvSt.rausSeit < LV_ST_RAUS_MS || (v && !v.paused && !v.ended)) return;
+  lvStGehe(lvSt.idxRaus < lvSt.liste.length ? lvSt.idxRaus : 0, 1);
 }
 
 /* ---------- Navigation ---------- */
@@ -135,41 +188,59 @@ function lvStAnschlag(d){
 const LV_STAND = { offen: { t: "offen", k: "offen" }, freigegeben: { t: "✓ freigegeben", k: "frei" }, aendern: { t: "✎ ändern", k: "aendern" } };
 function lvStNrText(p){ return p.e.nr + (p.teil === 0 ? "a" : p.teil === 1 ? "b" : ""); }
 
+// Der Block waechst oder schrumpft: Was Sandro weiter unten gerade liest, bleibt stehen. Chrome und Firefox machen das
+// selbst, Safari (iPhone) nicht.
+const LV_ANKER = !!(window.CSS && CSS.supports && CSS.supports("overflow-anchor", "auto"));
+function lvStOhneRuck(fn){
+  const box = $("lv-stapel"), danach = LV_ANKER || !box ? null : box.nextElementSibling;
+  const vorher = danach ? danach.getBoundingClientRect().top : 0;
+  fn();
+  if (danach && vorher < 60) window.scrollBy(0, danach.getBoundingClientRect().top - vorher);
+}
 function lvStRender(){
   const box = $("lv-stapel");
   if (!box) return;
   lvStHooks(box);
-  const p = lvSt.akt, S = lvSt.server;
-  const sig = JSON.stringify([p ? [p.e.v, p.teil, p.e.stand, p.e.notiz, p.e.bereich] : null, lvSt.idx, lvSt.liste.length, lvSt.hinweis,
-                              lvSt.raus, lvSt.meldung && lvSt.meldung.ts, lvSt.zeigeDateien, lvSt.alleSig, !!lv.pulsOk, S && S.projekt]);
+  const p = lvSt.akt, offen = new Set(lvSt.liste.filter(q => q.e.frage).map(q => lvStId(q.e))).size;
+  const sig = JSON.stringify([p ? [lvStId(p.e), p.e.v, p.teil, p.e.titel, p.e.stand, p.e.notiz, p.e.bereich, p.e.frage, p.e.frist, p.e.frist_ca, p.e.nur_zeigen] : null,
+                              lvSt.idx, lvSt.liste.length, offen, lvSt.hinweis, lvSt.raus, lvHeute()]);
   if (sig === lvSt.gebaut && !lvSt.standBlitz) return;
   lvSt.gebaut = sig;
+  lvStOhneRuck(() => lvStBauen(box, p, offen));
+}
+function lvStBauen(box, p, offen){
+  box.hidden = !p;                                            // nichts zu entscheiden: der Block verschwindet ganz
+  if (!p){ lvStVideoAnhalten(); dzClear(box); lvSt.koerper = ""; lvSt.standBlitz = false; return; }
   let karte = $("lvs-karte");
   if (!karte || !box.contains(karte)){
     dzClear(box);
-    const ueber = dzEl("div", "lv-sect-kopf");
-    ueber.appendChild(dzEl("span", "dz-sect", "Videos und Dateien"));
+    const ueber = dzEl("div", "lv-w-kopf"); ueber.id = "lvs-ueber";
     box.appendChild(ueber);
     karte = dzEl("div", "lvs-karte"); karte.id = "lvs-karte";
-    const kopf = dzEl("div", "lvs-kopf"); kopf.id = "lvs-kopf";
-    const hin = dzEl("div", "lvs-hinweis"); hin.id = "lvs-hinweis";
-    const koerper = dzEl("div", "lvs-koerper"); koerper.id = "lvs-koerper";
-    karte.appendChild(kopf); karte.appendChild(hin); karte.appendChild(koerper);
-    const fuss = dzEl("div", "lvs-fuss"); fuss.id = "lvs-fuss";
-    box.appendChild(karte); box.appendChild(fuss);
+    ["kopf", "hinweis", "koerper"].forEach(x => { const d = dzEl("div", "lvs-" + x); d.id = "lvs-" + x; karte.appendChild(d); });
+    box.appendChild(karte);
     lvSt.koerper = "";
   }
+  const ueber = $("lvs-ueber");
+  dzClear(ueber);
+  if (offen) ueber.appendChild(dzEl("span", "lv-w-zahl", String(offen)));
+  ueber.appendChild(dzEl("span", "lv-w-titel", offen ? (offen === 1 ? "Entscheidung für dich" : "Entscheidungen für dich")
+                                                     : p.e.nur_zeigen ? "Gerade gezeigt" : "Nichts mehr zu entscheiden"));
   lvStKopf($("lvs-kopf"), p);
   const hin = $("lvs-hinweis");
   dzClear(hin); hin.hidden = !lvSt.hinweis;
-  if (lvSt.hinweis) hin.appendChild(dzEl("span", null, lvSt.hinweis));
-  const kk = p ? (p.e.v + "|" + p.teil + "|" + (p.e.typ === "vergleich" ? lvStModus(p.e) : "")) : "leer:" + !!lv.pulsOk;
+  if (lvSt.hinweis && !lvSt.raus){                            // neue Fassung: antippbar
+    const b = dzEl("button", "lvs-hin-knopf", lvSt.hinweis);
+    b.type = "button"; b.onclick = () => lvStGehe(lvSt.idx, 0);
+    hin.appendChild(b);
+  } else if (lvSt.hinweis) hin.appendChild(dzEl("span", null, lvSt.hinweis));
+  const kk = lvStId(p.e) + "|" + p.e.v + "|" + p.teil + "|" + (p.e.typ === "vergleich" ? lvStModus(p.e) : "");
   if (kk !== lvSt.koerper){
     lvSt.koerper = kk;
     const k = $("lvs-koerper");
     lvStVideoAnhalten();
     dzClear(k);
-    if (p) lvStKoerper(k, p); else k.appendChild(dzEl("div", "lv-fl-hinweis", lv.pulsOk ? "Stapel ist leer – Claude legt hier Dateien zum Durchschauen ab." : "Verbinde …"));
+    lvStKoerper(k, p);
     if (lvSt.richtung){
       karte.classList.remove("lv-rein-l", "lv-rein-r"); void karte.offsetWidth;
       karte.classList.add(lvSt.richtung > 0 ? "lv-rein-r" : "lv-rein-l");
@@ -177,57 +248,71 @@ function lvStRender(){
     }
     lvStVorladen();
   }
-  lvStFuss($("lvs-fuss"));
+}
+// Etikett rechts neben dem Titel: Frist, solange offen; sonst der Stand
+function lvStEtikett(e){
+  if (e.stand && e.stand !== "offen"){ const st = LV_STAND[e.stand] || LV_STAND.offen; return dzEl("span", "lvs-stand lvs-stand-" + st.k, st.t); }
+  const tag = lvTag(e.frist);
+  if (!tag || !e.frage) return null;
+  const heute = lvHeute(), n = lvTage(heute, tag), wort = (e.frist_ca ? "etwa " : "") + lvTagKurz(tag, heute);
+  return dzEl("span", "lvs-stand lvs-frist-" + (n < 0 ? "vorbei" : n ? "bald" : "heute"), n < 0 ? "fällig seit " + wort : n ? "bis " + wort : wort);
 }
 
 function lvStKopf(k, p){
   dzClear(k);
-  const n = lvSt.liste.length;
-  const z1 = dzEl("div", "lvs-zeile1");
-  const zur = dzEl("button", "lvs-pfeil", "‹"); zur.type = "button"; zur.setAttribute("aria-label", "Vorheriger Eintrag");
-  zur.onclick = () => lvStWeiter(-1);
-  const vor = dzEl("button", "lvs-pfeil", "›"); vor.type = "button"; vor.setAttribute("aria-label", "Nächster Eintrag");
-  vor.onclick = () => lvStWeiter(1);
-  let pos = "";
-  if (p && !lvSt.raus) pos = (lvSt.idx + 1) + " von " + n;
-  else if (p) pos = "noch " + n + " im Stapel";
-  else pos = n ? n + " im Stapel" : "Stapel leer";
-  z1.appendChild(zur);
-  z1.appendChild(dzEl("span", "lvs-pos", pos));
-  z1.appendChild(vor);
-  // 26.12.: oben rechts der Bereich DIESES Eintrags (z. B. Einkauf), nicht mehr der Projektname des ganzen Stapels
-  // (der stand bei allen 14 Eintraegen auf "Exasync für Bodo"). Ohne Bereich bleibt die Ecke leer.
-  if (p && p.e && p.e.bereich) z1.appendChild(dzEl("span", "lvs-projekt", p.e.bereich));
-  k.appendChild(z1);
-  if (!p) return;
+  const seiten = lvSt.liste.length, z1 = dzEl("div", "lvs-zeile1");
+  if (seiten > 1 || (lvSt.raus && seiten)){
+    const zur = dzEl("button", "lvs-pfeil", "‹"); zur.type = "button"; zur.setAttribute("aria-label", "Vorheriger Eintrag");
+    zur.onclick = () => lvStWeiter(-1);
+    const vor = dzEl("button", "lvs-pfeil", "›"); vor.type = "button"; vor.setAttribute("aria-label", "Nächster Eintrag");
+    vor.onclick = () => lvStWeiter(1);
+    z1.appendChild(zur);
+    z1.appendChild(dzEl("span", "lvs-pos", lvSt.raus ? "noch " + seiten : p.e.nur_zeigen ? "gezeigt"
+                                                     : (lvSt.idx + 1) + " von " + lvSt.liste.filter(q => q.e.frage).length));
+    z1.appendChild(vor);
+  }
+  if (p.e.nur_zeigen){
+    z1.appendChild(dzEl("span", "lvs-nurzeig", "Nur zum Ansehen"));
+    const zu = dzEl("button", "dz-btn dz-btn-mini lvs-zu", "Schließen");
+    zu.type = "button"; zu.onclick = () => lvStSchliessen(p.e);
+    z1.appendChild(zu);
+  } else if (p.e.bereich) z1.appendChild(dzEl("span", "lvs-projekt", p.e.bereich));   // Bereich dieses Eintrags, z. B. Einkauf
+  if (z1.firstChild) k.appendChild(z1);
   const z2 = dzEl("div", "lvs-zeile2");
   z2.appendChild(dzEl("span", "lvs-nr", lvStNrText(p)));
   const tt = dzEl("div", "lvs-titelbox");
   tt.appendChild(dzEl("div", "lvs-titel", String(p.e.titel || "")));
-  const meta = [];
+  const mz = dzEl("div", "lvs-meta");
   (p.e.medien || []).forEach((m, i) => {
     const u = lvHttps(m.link);
-    if (!u) return;
-    if (p.teil != null && p.teil !== i) return;
-    meta.push({ url: u, t: (p.e.medien.length > 1 && p.teil == null ? (i ? "B" : "A") + " in Drive ↗" : "Drive ↗") });
+    if (!u || (p.teil != null && p.teil !== i)) return;
+    const a = dzEl("a", "lvs-drive", p.e.medien.length > 1 && p.teil == null ? (i ? "B" : "A") + " in Drive ↗" : "Drive ↗");
+    a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer";
+    mz.appendChild(a);
   });
-  if (meta.length){
-    const mz = dzEl("div", "lvs-meta");
-    meta.forEach(x => {
-      if (typeof x === "string") mz.appendChild(dzEl("span", null, x));
-      else { const a = dzEl("a", "lvs-drive", x.t); a.href = x.url; a.target = "_blank"; a.rel = "noopener noreferrer"; mz.appendChild(a); }
-    });
-    tt.appendChild(mz);
-  }
+  if (mz.firstChild) tt.appendChild(mz);
   z2.appendChild(tt);
-  const st = LV_STAND[p.e.stand] || LV_STAND.offen;
-  const badge = dzEl("span", "lvs-stand lvs-stand-" + st.k, st.t);
-  if (lvSt.standBlitz){ badge.classList.add("lvs-blitz"); lvSt.standBlitz = false; }
-  z2.appendChild(badge);
+  const et = lvStEtikett(p.e);
+  if (et){
+    if (lvSt.standBlitz) et.classList.add("lvs-blitz");
+    z2.appendChild(et);
+  }
+  lvSt.standBlitz = false;
   k.appendChild(z2);
+  if (p.e.frage) k.appendChild(dzEl("div", "lvs-frage" + (lvSt.raus ? " lvs-frage-alt" : ""), String(p.e.frage)));
   if (p.e.stand === "aendern" && p.e.notiz) k.appendChild(dzEl("div", "lvs-notiz", "Ändern: " + p.e.notiz));
 }
 
+// Langes nur angerissen, damit die Listen darunter in Reichweite bleiben
+function lvStKuerzen(k, el){
+  k.appendChild(el);
+  if (el.scrollHeight < window.innerHeight * 0.45 + 80) return;
+  el.classList.add("lvs-kurz");
+  const b = dzEl("button", "dz-btn dz-btn-mini lvs-ganz", "Ganz lesen");
+  b.type = "button";
+  b.onclick = () => { b.textContent = el.classList.toggle("lvs-kurz") ? "Ganz lesen" : "Weniger zeigen"; };
+  k.appendChild(b);
+}
 function lvStKoerper(k, p){
   const e = p.e, m = e.medien || [];
   if (e.typ === "video" && m[0]) k.appendChild(lvStVideo(m[0], e.v));
@@ -242,17 +327,18 @@ function lvStKoerper(k, p){
     const t = dzEl("button", "dz-btn dz-btn-mini lvs-umschalten", lvStModus(e) === "nacheinander" ? "Nebeneinander zeigen" : "Als zwei Seiten zeigen");
     t.type = "button";
     t.onclick = () => {
-      lvSt.anzeige[e.nr] = lvStModus(e) === "nacheinander" ? "nebeneinander" : "nacheinander";
-      const nr = e.nr, teil = lvSt.anzeige[nr] === "nacheinander" ? 0 : null;
-      lvSt.liste = lvStSeiten(lvSt.server ? lvSt.server.eintraege : []);
-      const i = lvSt.liste.findIndex(q => q.e.nr === nr && q.teil === teil);
+      const id = lvStId(e);
+      lvSt.anzeige[id] = lvStModus(e) === "nacheinander" ? "nebeneinander" : "nacheinander";
+      const teil = lvSt.anzeige[id] === "nacheinander" ? 0 : null;
+      lvSt.liste = lvStSeiten(lvSt.server ? lvStOben(lvSt.server) : []);
+      const i = lvSt.liste.findIndex(q => lvStId(q.e) === id && q.teil === teil);
       if (i >= 0){ lvSt.idx = i; lvSt.akt = lvSt.liste[i]; }
       lvSt.koerper = ""; lvSt.gebaut = ""; lvStRender();
     };
     k.appendChild(t);
   }
-  if (e.typ === "tabelle" && e.tabelle){ const t = lvTabelle(e.tabelle); if (t) k.appendChild(t); }
-  if (e.text) k.appendChild(dzEl("div", "lv-text lv-fl-text", String(e.text)));
+  if (e.typ === "tabelle" && e.tabelle){ const t = lvTabelle(e.tabelle); if (t) lvStKuerzen(k, t); }
+  if (e.text) lvStKuerzen(k, dzEl("div", "lv-text lv-fl-text", String(e.text)));
   if (e.link){
     const url = lvHttps(e.link.url);
     if (url){
@@ -317,7 +403,6 @@ function lvStVideo(m, v){
       lvStMerke(m.id);
       if (!box.isConnected) return;
       lv.letzteLadezeit = Date.now() - t0;
-      dzClear(box);
       const vid = dzEl("video", "lv-vid lv-fl-vid");
       vid.muted = true; vid.defaultMuted = true; vid.setAttribute("muted", "");
       vid.playsInline = true; vid.setAttribute("playsinline", "");
@@ -330,7 +415,9 @@ function lvStVideo(m, v){
       vid.addEventListener("volumechange", () => { ton.hidden = !vid.muted; });
       const wrap = dzEl("div", "lv-fl-vidwrap");
       wrap.appendChild(vid); wrap.appendChild(ton);
-      box.appendChild(wrap);
+      wrap.style.minHeight = box.offsetHeight + "px";           // Hoehe halten, bis das Video seine eigene kennt
+      vid.addEventListener("loadedmetadata", () => lvStOhneRuck(() => { wrap.style.minHeight = ""; }), { once: true });
+      dzClear(box); box.appendChild(wrap);
       lvSt.video = vid;
       lvStSobaldSichtbar(wrap, () => { vid.autoplay = true; const p = vid.play(); if (p && p.catch) p.catch(() => {}); });
     }, err => {
@@ -353,42 +440,47 @@ function lvStBild(m, label){
   if (m.nur_link){ dzClear(inn); inn.appendChild(lvDriveLink(m.link, "Bild in Drive öffnen")); return box; }
   lvDatei(m).then(url => {
     lvStMerke(m.id);
-    dzClear(inn); box.classList.remove("lv-laedt");
     const img = dzEl("img", "lv-img"); img.src = url; img.alt = label || String(m.name || "Bild"); img.decoding = "async";
     img.onclick = () => box.classList.toggle("lv-gross");
-    inn.appendChild(img);
+    const rein = () => lvStOhneRuck(() => { dzClear(inn); box.classList.remove("lv-laedt"); inn.appendChild(img); });
+    if (img.decode) img.decode().then(rein, rein); else rein();   // erst einsetzen, wenn die Hoehe feststeht
   }, err => { dzClear(inn); inn.appendChild(dzEl("span", "lv-bild-text", "Bild nicht ladbar: " + lvFehlerText(err))); });
   return box;
 }
 
-function lvStFuss(f){
-  dzClear(f);
-  if (lvSt.meldung) f.appendChild(dzEl("div", "dz-warn lv-klein", "Befehl nicht ausgeführt: " + String(lvSt.meldung.text || "")));
-  const proj = lvSt.server ? lvSt.server.projekt : "";
-  const eigene = (lvSt.alle || []).filter(e => e.projekt === proj);
-  if (!eigene.length) return;
-  const b = dzEl("button", "lv-verlauf-knopf", (lvSt.zeigeDateien ? "▾ " : "▸ ") + "Alle Dateien im Projekt (" + eigene.length + ")");
-  b.type = "button";
-  b.onclick = () => { lvSt.zeigeDateien = !lvSt.zeigeDateien; lvSt.gebaut = ""; lvStRender(); };
-  f.appendChild(b);
-  if (lvSt.zeigeDateien) f.appendChild(lvStDateiListe(eigene));
+/* ---------- Alle Dateien (unten beim Verlauf und beim Aufklappen einer Aufgabe) ---------- */
+function lvStNeuste(e){ const f = e.fassungen || []; return lvMs((f[f.length - 1] || {}).ts || e.angelegt || e.ts); }
+function lvStDateienZahl(n){ return n ? n + (n === 1 ? " Datei" : " Dateien") : ""; }
+// Alle Projekte, mit und ohne Frage: Was nicht oben steht, ist hier zu finden
+function lvStAlleDateien(box){
+  const alle = lvSt.alle || [];
+  if (!alle.length) return;
+  const auf = lv.mehr.has("dateien");
+  const b = dzEl("button", "lv-verlauf-knopf", (auf ? "▾ " : "▸ ") + "Alle Dateien (" + alle.length + ") · neueste " +
+                 lvUhr(alle.reduce((m, e) => Math.max(m, lvStNeuste(e)), 0)));
+  b.type = "button"; b.setAttribute("aria-expanded", auf ? "true" : "false");
+  b.onclick = () => { if (auf) lv.mehr.delete("dateien"); else lv.mehr.add("dateien"); lv.sigListe = ""; lvRender(); };
+  box.appendChild(b);
+  if (auf) box.appendChild(lvStDateiListe(alle));
 }
-// Liste der Eintraege mit allen Fassungen + Drive-Links (auch beim Aufklappen einer Aufgabe)
+// Liste der Eintraege mit allen Fassungen + Drive-Links, neueste zuerst
 function lvStDateiListe(eintraege){
-  const w = dzEl("div", "lvs-dateien");
-  eintraege.slice().sort((a, b) => String(a.nr).localeCompare(String(b.nr), "de", { numeric: true })).forEach(e => {
+  const w = dzEl("div", "lvs-dateien"), mehrere = new Set(eintraege.map(e => e.projekt)).size > 1;
+  eintraege.slice().sort((a, b) => lvStNeuste(b) - lvStNeuste(a)).forEach(e => {
     const z = dzEl("div", "lvs-datei");
     const k = dzEl("div", "lvs-datei-kopf");
     k.appendChild(dzEl("span", "lvs-datei-nr", e.nr));
     k.appendChild(dzEl("span", "lvs-datei-titel", String(e.titel || "")));
-    const st = LV_STAND[e.stand] || LV_STAND.offen;
-    k.appendChild(dzEl("span", "lvs-stand lvs-stand-" + st.k + " lvs-stand-klein", st.t));
+    const oben = e.im_stapel && e.frage, fertig = e.stand && e.stand !== "offen", st = LV_STAND[e.stand] || LV_STAND.offen;
+    if (fertig) k.appendChild(dzEl("span", "lvs-stand lvs-stand-" + st.k + " lvs-stand-klein", st.t));
     z.appendChild(k);
-    const info = [e.im_stapel ? "im Stapel" : "nicht im Stapel"];
+    if (e.frage) z.appendChild(dzEl("div", "lvs-datei-frage", "Frage: " + e.frage + (fertig ? "" : oben ? " (steht oben)" : e.auf ? " (liegt bei " + e.auf + ")" : " (noch offen, aber herausgenommen)")));
+    const info = [];
+    if (mehrere) info.push("Projekt " + e.projekt);
     if (e.bereich) info.push(e.bereich);
     if (e.intern) info.push(e.intern);
     if (e.notiz) info.push("Notiz: " + e.notiz);
-    z.appendChild(dzEl("div", "lvs-datei-info", info.join(" · ")));
+    if (info.length) z.appendChild(dzEl("div", "lvs-datei-info", info.join(" · ")));
     (e.fassungen || []).slice().reverse().forEach((fa, i) => {
       const fz = dzEl("div", "lvs-fassung");
       fz.appendChild(dzEl("span", null, "Fassung " + fa.n + (i === 0 ? " (aktuell)" : "") + " · " + lvUhr(lvMs(fa.ts)) + (fa.titel ? " · " + fa.titel : "")));
@@ -403,7 +495,7 @@ function lvStDateiListe(eintraege){
     });
     w.appendChild(z);
   });
-  w.appendChild(dzEl("div", "dz-mini", "Zurück in den Stapel: im Anruf „pack M2 noch mal in Claude Live“ sagen."));
+  w.appendChild(dzEl("div", "dz-mini", "Noch mal ansehen: im Anruf „zeig mir M2 in Claude Live“ sagen."));
   return w;
 }
 
@@ -449,7 +541,7 @@ function lvStHooks(box){
   if (!lvSt.hooked){
     lvSt.hooked = true;
     document.addEventListener("keydown", ev => {
-      if (state.mode !== "live" || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      if (state.mode !== "live" || !lvSt.akt || ev.altKey || ev.ctrlKey || ev.metaKey) return;
       const z = ev.target && ev.target.tagName;
       if (z === "INPUT" || z === "TEXTAREA" || z === "SELECT") return;
       if (ev.key === "ArrowRight"){ ev.preventDefault(); lvStWeiter(1); }

@@ -1,14 +1,15 @@
 /* Claude Live + Entscheidungs-Journal — admin-only Erweiterung der App (2026-12-21, kompakt + live 2026-12-22).
    Claude Live (#live), von oben nach unten (Reihenfolge von Sandro, 27.12.2026):
-     1. "Aufgaben": was gerade laeuft (dazu Fehler und Pausiertes der letzten 4 Stunden), schmale Zeilen; die ersten
-        fuenf sofort, der Rest per Knopf, damit "warten auf dich" ohne langes Scrollen sichtbar bleibt.
-     2. "warten auf dich" (nur diese Gruppe zaehlt in der grossen Zahl), dann "Du wartest auf andere" (Feld auf = Name),
-        beide nach Datum: ueberfaellig, heute, naechste 7 Tage, spaeter, ohne Datum.
-     3. "Erledigt": fertige Aufgaben der letzten 4 Stunden, die neuesten drei, der Rest per Knopf.
-     4. "Videos und Dateien": der Review-Stapel (live_stapel.js, Backend cl_puls, alle 3 s solange sichtbar).
+     1. "Entscheidungen für dich": nur Eintraege, bei denen er etwas entscheiden muss (live_stapel.js, Backend cl_puls,
+        alle 3 s solange sichtbar), nach Dringlichkeit. Ist keiner da, fehlt der Block ganz.
         Ein Video startet stumm, sobald es im Bild ist (iPhone erlaubt nur stummes Autoplay), Tipp = Ton an.
-     5. Ergebnisse der letzten 4 Stunden, ebenfalls kompakt; Antippen zeigt das ganze Ergebnis.
-     6. "Verlauf": alles Aeltere (nichts wird geloescht).
+     2. "Aufgaben": was gerade laeuft (dazu Fehler und Pausiertes der letzten 4 Stunden), schmale Zeilen; die ersten
+        fuenf sofort, der Rest per Knopf, damit "warten auf dich" ohne langes Scrollen sichtbar bleibt.
+     3. "warten auf dich" (nur diese Gruppe zaehlt in der grossen Zahl), dann
+     4. "Du wartest auf andere" (Feld auf = Name), beide nach Datum: ueberfaellig, heute, naechste 7 Tage, spaeter, ohne Datum.
+     5. "Erledigt": fertige Aufgaben der letzten 4 Stunden, die neuesten drei, der Rest per Knopf.
+     6. Ergebnisse der letzten 4 Stunden, ebenfalls kompakt; Antippen zeigt das ganze Ergebnis.
+     7. "Alle Dateien" (auch die ohne Frage) und "Verlauf": alles Aeltere (nichts wird geloescht).
    Jede Zeile: Ladekreis = laeuft, gruener Haken = fertig, Ausrufezeichen = wartet auf Sandro, rotes Kreuz = Fehler;
    Antippen klappt den Stand auf.
    Backend: backend/claudelive.gs (cl_get / cl_media / ej_*) + backend/claudelive_flaeche.gs (cl_puls / cl_datei).
@@ -26,7 +27,7 @@ const EJ_ERGEBNIS = { ja: "aufgegangen", nein: "nicht aufgegangen", teilweise: "
 
 const lv = { daten: null, timer: null, puls: null, hooked: false, laedt: false, pulst: false, fehler: "", geladen: 0,
              grenze: 0, verlauf: false, verlaufAlle: false, offen: new Set(), mehr: new Set(), medien: new Map(), fertig: new Map(),
-             warte: [], aktiv: 0, beob: null, fl: null, flSig: "", flFehler: "", pulsOk: 0, clStand: 0,
+             warte: [], aktiv: 0, beob: null, fl: null, flSig: "", flFehler: "", pulsOk: 0, pulsAus: 0, clStand: 0,
              dateien: new Map(), sigListe: "" };
 const ej = { daten: null, laedt: false, sendet: "", fehler: "", offen: {}, entwurf: {}, fokus: "", zuletzt: null };
 
@@ -81,6 +82,7 @@ async function liveMount(){
   lvStop();
   try { lv.grenze = Number(localStorage.getItem("qc_live_gesehen")) || 0; } catch(e){ lv.grenze = 0; }
   if (!lv.daten) lvGemerktLaden();
+  if (!lvSt.server) lvStGemerktLaden();
   lv.sigListe = ""; lvSt.gebaut = "";
   lvRender();
   lvPuls();
@@ -141,17 +143,18 @@ function lvGeruest(v){
   let g = $("lv-kopf");
   if (g && v.contains(g)) return;
   dzClear(v);
-  [["div", "lv-kopf"], ["section", "lv-laeuft"], ["section", "lv-aufgaben"], ["section", "lv-fertig"], ["div", "lv-hinweis"],
-   ["section", "lv-stapel"], ["section", "lv-ergebnisse"], ["section", "lv-verlauf"]].forEach(([tag, id]) => {
+  [["div", "lv-kopf"], ["section", "lv-stapel"], ["section", "lv-laeuft"], ["section", "lv-aufgaben"], ["section", "lv-fertig"],
+   ["div", "lv-hinweis"], ["section", "lv-ergebnisse"], ["section", "lv-verlauf"]].forEach(([tag, id]) => {
     const e = dzEl(tag, id + "-box"); e.id = id; v.appendChild(e);
   });
+  $("lv-stapel").hidden = true;                          // erscheint erst, wenn es etwas zu entscheiden gibt
   lv.sigListe = ""; lvSt.gebaut = "";
 }
 function lvRender(){
   const v = $("live-view");
   if (!v) return;
   lvGeruest(v);
-  lvRenderKopf();
+  lvStOhneRuck(lvRenderKopf);
   lvStRender();
   const d = lv.daten;
   if (!d){
@@ -198,6 +201,11 @@ function lvRenderKopf(){
   const von = lv.geladen ? " von " + lvUhr(lv.geladen) : "";
   if (lv.fehler && lv.daten) k.appendChild(dzEl("div", "dz-warn lv-klein", "Liste nicht aktualisiert (" + lv.fehler + ") – du siehst den Stand" + von + "."));
   else if (lv.gemerkt) k.appendChild(dzEl("div", "dz-mini lv-klein lv-gemerkt", "Stand" + von + (lv.laedt ? " · wird aufgefrischt …" : "")));
+  // Fehlen oben Entscheidungen, darf das nicht wie "nichts zu entscheiden" aussehen: Fehler, Uploads und Verworfenes hier melden
+  const S = lvSt.server || {};
+  if (lv.flFehler && (!lv.pulsAus || Date.now() - lv.pulsAus > 15000)) k.appendChild(dzEl("div", "dz-warn lv-klein", "Entscheidungen nicht aktualisiert (" + lv.flFehler + ")."));
+  if (S.wartet) k.appendChild(dzEl("div", "dz-mini lv-klein", "Wird noch hochgeladen: " + S.wartet));
+  if (S.meldung) k.appendChild(dzEl("div", "dz-warn lv-klein", "Befehl nicht ganz ausgeführt: " + String(S.meldung.text || "")));
 }
 
 // Ein Medium der Live-Flaeche in Teilen laden (parallel), als Blob-URL im Speicher halten.
@@ -326,7 +334,7 @@ function lvIcon(st){
   i.title = LV_STATUS[st] ? LV_STATUS[st].text : st;
   return i;
 }
-function lvZeile(key, icon, titel, ms, aufklapp, extraKlasse, unter){
+function lvZeile(key, icon, titel, ms, aufklapp, extraKlasse, unter, dabei){
   const offen = lv.offen.has(key);
   const z = dzEl("div", "lv-zeile" + (offen ? " lv-offen" : "") + (extraKlasse ? " " + extraKlasse : ""));
   const kopf = dzEl("button", "lv-zeile-kopf");
@@ -334,11 +342,12 @@ function lvZeile(key, icon, titel, ms, aufklapp, extraKlasse, unter){
   kopf.appendChild(icon);
   if (unter == null){
     kopf.appendChild(dzEl("span", "lv-zeile-titel", titel));
+    if (dabei) kopf.appendChild(dzEl("span", "lv-zeile-dat", dabei));
     kopf.appendChild(dzEl("span", "lv-zeile-zeit", lvUhr(ms)));
   } else {                                             // wartende Zeilen: Titel, darunter Name und Datum
     const m = dzEl("span", "lv-w-mitte");
     m.appendChild(dzEl("span", "lv-zeile-titel", titel));
-    if (unter) m.appendChild(dzEl("span", "lv-w-unter", unter));
+    if (unter || dabei) m.appendChild(dzEl("span", "lv-w-unter", [unter, dabei].filter(Boolean).join(" · ")));
     kopf.appendChild(m);
   }
   kopf.onclick = () => { if (lv.offen.has(key)) lv.offen.delete(key); else lv.offen.add(key); lv.sigListe = ""; lvRender(); };
@@ -368,6 +377,7 @@ function lvAufgabeZeile(x, unter){
   const stText = x.auf ? "wartet auf " + x.auf : (LV_STATUS[x.st] || {}).text || x.st;
   const ic = lvIcon(x.st);
   if (x.auf){ ic.className = "lv-ic lv-ic-andere"; ic.setAttribute("aria-label", stText); ic.title = stText; }
+  const dateien = (lvSt.alle || []).filter(e => e.aufgabe && e.aufgabe === x.id);
   return lvZeile("a:" + x.id, ic, titel, x.ms, () => {
     const d = dzEl("div", "lv-zeile-mehr");
     d.appendChild(dzEl("div", "lv-zeile-stand", x.a.stand ? String(x.a.stand) : stText));
@@ -375,10 +385,9 @@ function lvAufgabeZeile(x, unter){
     if (x.a.chat && x.a.chat !== x.a.thema) meta.push(String(x.a.chat));
     meta.push("Stand " + lvZeit(x.ms));
     d.appendChild(dzEl("div", "lv-zeile-meta", meta.join(" · ")));
-    const dateien = (lvSt.alle || []).filter(e => e.aufgabe && e.aufgabe === x.id);
     if (dateien.length) d.appendChild(lvStDateiListe(dateien));
     return d;
-  }, "lv-z-" + (x.auf ? "andere" : x.st), unter);
+  }, "lv-z-" + (x.auf ? "andere" : x.st), unter, lvStDateienZahl(dateien.length));
 }
 function lvErgebnisZeile(it){
   const ms = lvMs(it.ts), neu = lv.grenze > 0 && ms > lv.grenze;
@@ -444,6 +453,7 @@ function lvRenderErgebnisse(box, l){
 }
 function lvRenderVerlauf(box, l){
   dzClear(box);
+  lvStAlleDateien(box);
   const n = l.aufAlt.length + l.feedAlt.length;
   if (!n) return;
   const b = dzEl("button", "lv-verlauf-knopf", (lv.verlauf ? "▾ " : "▸ ") + "Verlauf (" + n + ")");
@@ -915,7 +925,9 @@ function lvDemoApi(action, x){
              aufgaben: L.aufgaben, ausblenden: [], journal: lage };
   }
   if (action === "cl_puls"){
-    // Demo/Test: window.lvDemoStapel = {projekt, seq, sprung, eintraege:[{nr, typ, titel, stand, v, medien:[{id,url,mime,groesse,teile}]}]}
+    // Demo/Test: window.lvDemoStapel = {projekt, seq, sprung, eintraege:[{nr, projekt, typ, titel, stand, frage, frist, v,
+    // medien:[{id,url,mime,groesse,teile}]}], gezeigt:[… nur_zeigen:true], wartet, meldung}
+    if (window.lvDemoFehler) return { ok: false, error: String(window.lvDemoFehler) };
     const S = window.lvDemoStapel || { projekt: "Demo", seq: 0, eintraege: [] };
     const r = { ok: true, jetzt: Date.now(), stapel: S, cl_stand: LV_DEMO.stand || 1 };
     if (Number(x.seq) !== Number(S.seq)) r.alle = window.lvDemoAlle || [];
@@ -924,7 +936,8 @@ function lvDemoApi(action, x){
   }
   if (action === "cl_datei"){
     let m = null;
-    ((window.lvDemoStapel || {}).eintraege || []).forEach(e => (e.medien || []).forEach(y => { if (y.id === x.id) m = y; }));
+    const D = window.lvDemoStapel || {};
+    (D.eintraege || []).concat(D.gezeigt || []).forEach(e => (e.medien || []).forEach(y => { if (y.id === x.id) m = y; }));
     if (!m) return { ok: false, error: "Demo: unbekannte Datei" };
     return fetch(m.url).then(r => r.arrayBuffer()).then(buf => {
       const teile = Math.max(1, Number(m.teile) || 1), gr = Math.ceil(buf.byteLength / teile);

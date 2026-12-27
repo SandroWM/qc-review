@@ -263,6 +263,14 @@
 .lvs-koerper{min-height:0}
 .lvs-kurz{max-height:45vh;overflow:hidden;-webkit-mask-image:linear-gradient(#000 78%,transparent);mask-image:linear-gradient(#000 78%,transparent)}
 .lvs-ganz{align-self:flex-start}
+/* Text mit einfachem Markdown */
+.lvs-h{font-weight:700;font-size:1.07em}
+.lvs-abs{margin-top:.7em}
+.lvs-li{display:flex;gap:6px;margin-top:4px}
+.lvs-li.lvs-abs{margin-top:.7em}
+.lvs-li-2{padding-left:1.4em}
+.lvs-li-z{flex:none;min-width:1.2em;color:var(--text-2);font-variant-numeric:tabular-nums}
+.lv-fl-text code{font-size:.92em;background:var(--surface-2);border-radius:4px;padding:1px 4px}
 .lvs-datei-frage{font-size:12.5px;color:var(--text-2);overflow-wrap:anywhere}
 .lv-zeile-dat{flex:0 0 auto;font-size:11.5px;color:var(--text-2);border:1px solid var(--border);border-radius:99px;padding:1px 8px;white-space:nowrap}
 .lv-verlauf-box{display:flex;flex-direction:column;align-items:flex-start}

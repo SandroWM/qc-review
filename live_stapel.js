@@ -313,6 +313,36 @@ function lvStKuerzen(k, el){
   b.onclick = () => { b.textContent = el.classList.toggle("lvs-kurz") ? "Ganz lesen" : "Weniger zeigen"; };
   k.appendChild(b);
 }
+// Text aus .md/.txt: Ueberschrift, Liste, **fett**, `Code` und https-Links als DOM (nie als HTML). Alles andere bleibt, wie es ist.
+function lvStInline(el, s){
+  const re = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|https:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]/g;
+  let ab = 0, m;
+  while ((m = re.exec(s))){
+    if (m.index > ab) el.appendChild(document.createTextNode(s.slice(ab, m.index)));
+    if (m[1]){ const b = dzEl("b"); lvStInline(b, m[1]); el.appendChild(b); }
+    else if (m[2]) el.appendChild(dzEl("code", "", m[2]));
+    else el.appendChild(lvDriveLink(m[4] || m[0], m[3] || m[0]));
+    ab = m.index + m[0].length;
+  }
+  if (ab < s.length) el.appendChild(document.createTextNode(s.slice(ab)));
+}
+function lvStText(text, titel){
+  const box = dzEl("div", "lv-text lv-fl-text"), kern = s => String(s || "").replace(/[*`#\s]+/g, " ").trim().toLowerCase();
+  let abstand = false;
+  String(text).replace(/\r/g, "").split("\n").forEach(z => {
+    if (!z.trim() || /^\s*([-*_])\1{2,}\s*$/.test(z)){ abstand = !!box.firstChild; return; }
+    const h = /^ {0,3}#{1,6}\s+(.+)$/.exec(z), l = /^(\s*)([-*•]|\d{1,3}[.)])\s+(.+)$/.exec(z);
+    if (h && !box.firstChild && kern(h[1]) === kern(titel)) return;            // steht schon als Titel darueber
+    const el = dzEl("div", h ? "lvs-h" : l ? "lvs-li" + (l[1].length > 1 ? " lvs-li-2" : "") : "");
+    let ziel = el;
+    if (l){ el.appendChild(dzEl("span", "lvs-li-z", /\d/.test(l[2]) ? l[2] : "•")); ziel = dzEl("span"); el.appendChild(ziel); }
+    lvStInline(ziel, h ? h[1] : l ? l[3] : z.replace(/^\s*>\s?/, ""));
+    if (abstand) el.classList.add("lvs-abs");
+    abstand = false;
+    box.appendChild(el);
+  });
+  return box;
+}
 function lvStKoerper(k, p){
   const e = p.e, m = e.medien || [];
   if (e.typ === "video" && m[0]) k.appendChild(lvStVideo(m[0], e.v));
@@ -338,7 +368,7 @@ function lvStKoerper(k, p){
     k.appendChild(t);
   }
   if (e.typ === "tabelle" && e.tabelle){ const t = lvTabelle(e.tabelle); if (t) lvStKuerzen(k, t); }
-  if (e.text) lvStKuerzen(k, dzEl("div", "lv-text lv-fl-text", String(e.text)));
+  if (e.text) lvStKuerzen(k, lvStText(e.text, e.titel));
   if (e.link){
     const url = lvHttps(e.link.url);
     if (url){
@@ -384,6 +414,24 @@ function lvStSobaldSichtbar(el, fn){
   }, { threshold: 0.2 });
   o.observe(el);
 }
+// Gar keine Tonspur in der Datei (mp4/mov: kein "soun" im moov-Kasten)? Dann gibt es keinen Knopf, der nichts bewirkt.
+async function lvStOhneTon(url){
+  try {
+    const b = await (await fetch(url)).blob();
+    for (let o = 0, n = 0; o + 16 <= b.size && n < 64; n++){
+      const k = new DataView(await b.slice(o, o + 16).arrayBuffer());
+      let g = k.getUint32(0);
+      if (g === 1) g = k.getUint32(8) * 4294967296 + k.getUint32(12); else if (g === 0) g = b.size - o;
+      if (g < 8) break;
+      if (k.getUint32(4) === 0x6d6f6f76){
+        const t = new TextDecoder("latin1").decode(await b.slice(o, o + g).arrayBuffer());
+        return /hdlr[\s\S]{8}vide/.test(t) && !/hdlr[\s\S]{8}soun/.test(t);
+      }
+      o += g;
+    }
+  } catch(e){}
+  return false;                                                // unklar (z. B. webm): Knopf bleibt
+}
 function lvStVideo(m, v){
   const box = dzEl("div", "lv-fl-video");
   if (m.nur_link){
@@ -412,7 +460,10 @@ function lvStVideo(m, v){
       const ton = dzEl("button", "lv-ton", "🔇 Ton an");
       ton.type = "button"; ton.setAttribute("aria-label", "Ton einschalten");
       ton.onclick = ev => { ev.stopPropagation(); vid.muted = false; vid.volume = 1; const p = vid.play(); if (p && p.catch) p.catch(() => {}); ton.hidden = true; };
-      vid.addEventListener("volumechange", () => { ton.hidden = !vid.muted; });
+      let ohneTon = true;                                       // bis es feststeht: kein Knopf
+      const knopf = () => { ton.hidden = ohneTon || !vid.muted; };
+      vid.addEventListener("volumechange", knopf); knopf();
+      lvStOhneTon(url).then(o => { ohneTon = o; knopf(); });
       const wrap = dzEl("div", "lv-fl-vidwrap");
       wrap.appendChild(vid); wrap.appendChild(ton);
       wrap.style.minHeight = box.offsetHeight + "px";           // Hoehe halten, bis das Video seine eigene kennt

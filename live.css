@@ -166,7 +166,24 @@
 .lv-verlauf-knopf{background:none;border:0;padding:6px 2px;font:inherit;font-size:13.5px;color:var(--text-2);cursor:pointer}
 .lv-verlauf-liste{margin-top:4px;opacity:.92}
 
+/* Warten: auf dich / auf andere, nach Datum (2026-12-27) */
+.lv-w-gruppe{margin-bottom:16px}
+.lv-w-kopf{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.lv-w-zahl{font-size:30px;font-weight:700;line-height:1;color:var(--amber);font-variant-numeric:tabular-nums}
+.lv-w-titel{font-size:16px;font-weight:600}
+.lv-w-nichts{font-size:14.5px;color:var(--green);margin-bottom:14px}
+.lv-w-wann{padding:5px 12px;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface-2);border-top:1px solid var(--border)}
+.lv-w-wann:first-child{border-top:0}
+.lv-w-wann-0{color:var(--red);background:var(--red-bg)}
+.lv-w-ich .lv-w-wann-1{color:var(--amber);background:var(--amber-bg)}
+.lv-w-wann + .lv-zeile{border-top:0}
+.lv-w-mitte{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.lv-w-mitte .lv-zeile-titel{flex:none;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+.lv-w-unter{font-size:12.5px;color:var(--text-2);overflow-wrap:anywhere;line-height:1.35}
+
 /* Status-Symbole */
+.lv-ic-andere{border:2px solid var(--border-2);color:var(--text-2)}
+.lv-ic-andere::before{content:"…";line-height:.4;transform:translateY(-2px)}
 .lv-ic{flex:0 0 auto;width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;line-height:1;box-sizing:border-box}
 .lv-ic-laeuft{border:2.5px solid var(--info-bg);border-top-color:var(--info);animation:lvDreh .9s linear infinite}
 .lv-ic-fertig{background:var(--green);color:#fff}

@@ -3,11 +3,13 @@
      1. Live-Flaeche: was Claude gerade zeigt (Video, Bild, Link, Tabelle, Text). Gesteuert ueber die neueste
         Datei in Drive "Claude Code/PC-Bruecke/Live/" (Backend cl_puls, alle 3 s solange sichtbar).
         Videos laufen direkt in der Seite: sofort stumm (iPhone erlaubt nur stummes Autoplay), Tipp = Ton an.
-     2. Aufgaben: eine schmale Zeile je Aufgabe (Ladekreis = laeuft, gruener Haken = fertig, Ausrufezeichen =
+     2. "Wartet auf dich" (nur diese Gruppe zaehlt in der grossen Zahl) und "Du wartest auf andere" (Feld auf = Name),
+        beide nach Datum: ueberfaellig, heute, naechste 7 Tage, spaeter, ohne Datum (27.12.2026).
+     2b. Aufgaben: eine schmale Zeile je Aufgabe (Ladekreis = laeuft, gruener Haken = fertig, Ausrufezeichen =
         wartet auf Sandro, rotes Kreuz = Fehler); Antippen klappt den Stand auf.
      3. Ergebnisse der letzten 4 Stunden, ebenfalls kompakt; Antippen zeigt das ganze Ergebnis.
      4. "Verlauf": alles Aeltere (nichts wird geloescht).
-   Laufende und wartende Aufgaben stehen immer oben, egal wie alt.
+   Laufende Aufgaben stehen immer oben, egal wie alt.
    Backend: backend/claudelive.gs (cl_get / cl_media / ej_*) + backend/claudelive_flaeche.gs (cl_puls / cl_datei).
    XSS-Politik der App gilt: Inhalte NUR via textContent (dzEl), Links nur https, Medien als Blob-URL. */
 
@@ -265,12 +267,53 @@ function lvSortieren(d){
     return { id: id, a: a, st: lvNorm(a.status), ms: lvMs(a.ts) };
   });
   const immer = x => x.st === "wartet" || x.st === "laeuft";
+  const warten = alle.filter(x => x.st === "wartet");
+  const heute = lvHeute();
+  warten.forEach(x => { x.auf = String(x.a.auf || "").trim(); x.w = lvWann(x, heute); });
+  warten.sort((x, y) => (x.w.rang - y.w.rang) || (x.w.tag < y.w.tag ? -1 : x.w.tag > y.w.tag ? 1 : 0) || (y.ms - x.ms));
   const aktuell = x => immer(x) || (jetzt - x.ms) <= LV.FENSTER_MS;
   alle.sort((x, y) => (immer(y) - immer(x)) || (immer(x) && (LV_STATUS[x.st].rang - LV_STATUS[y.st].rang)) || (y.ms - x.ms));
   const feed = (d.feed || []).filter(it => it && typeof it === "object").sort((a, b) => lvMs(b.ts) - lvMs(a.ts));
   const fAkt = feed.filter(it => (jetzt - lvMs(it.ts)) <= LV.FENSTER_MS);
-  return { aufAkt: alle.filter(aktuell), aufAlt: alle.filter(x => !aktuell(x)),
+  return { ich: warten.filter(x => !x.auf), andere: warten.filter(x => x.auf),
+           aufAkt: alle.filter(x => x.st !== "wartet" && aktuell(x)), aufAlt: alle.filter(x => !aktuell(x)),
            feedAkt: fAkt, feedAlt: feed.slice(fAkt.length), feedGesamt: d.feed_gesamt || feed.length };
+}
+/* ---------- Warten: Datum und Gruppen (27.12.2026) ---------- */
+const LV_WANN = ["Überfällig", "Heute", "Nächste 7 Tage", "Später", "Ohne Datum"];
+function lvHeute(){ const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+function lvTag(v){ return /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : ""; }
+function lvTage(a, b){ return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5); }
+function lvTagKurz(t, heute){
+  const n = lvTage(heute, t);
+  if (n === 0) return "heute";
+  if (n === 1) return "morgen";
+  if (n === -1) return "gestern";
+  return t.slice(8, 10) + "." + t.slice(5, 7) + "." + (Math.abs(n) > 300 ? t.slice(0, 4) : "");
+}
+// Welches Datum zaehlt: auf Sandro = Frist (bis), sonst "erst ab"; auf andere = nachhaken, sonst Frist.
+function lvWann(x, heute){
+  const a = x.a, bis = lvTag(a.bis), ab = lvTag(a.ab), nach = lvTag(a.nachhaken);
+  const wartetNoch = !x.auf && ab && ab > heute;            // geparkt: erst ab dann wieder dran
+  const tag = x.auf ? (nach || bis) : (wartetNoch ? ab : (bis || ab));
+  if (!tag) return { rang: 4, tag: "" };
+  if (wartetNoch) return { rang: 3, tag: tag, geparkt: true };
+  const n = lvTage(heute, tag), nurAb = !x.auf && !bis;     // "ab" erreicht = heute dran, nie ueberfaellig
+  if (n < 0) return { rang: nurAb ? 1 : 0, tag: tag };
+  return { rang: n === 0 ? 1 : n < 7 ? 2 : 3, tag: tag };
+}
+function lvWannText(x, heute){
+  const a = x.a, bis = lvTag(a.bis), ab = lvTag(a.ab), nach = lvTag(a.nachhaken), t = [];
+  const frist = bis ? (a.bis_ca ? "bis etwa " : "bis ") + lvTagKurz(bis, heute) : "";
+  if (x.auf){
+    if (lvTag(a.seit)) t.push("seit " + lvTagKurz(a.seit, heute));
+    if (nach) t.push(nach <= heute ? "jetzt nachhaken" : "nachhaken ab " + lvTagKurz(nach, heute));
+    if (frist) t.push(frist);
+  } else {
+    if (x.w.geparkt) t.push("erst ab " + lvTagKurz(ab, heute));
+    if (frist) t.push(x.w.rang === 0 ? "war fällig " + lvTagKurz(bis, heute) : frist);
+  }
+  return t.join(" · ");
 }
 function lvIcon(st){
   const i = dzEl("span", "lv-ic lv-ic-" + st);
@@ -278,32 +321,59 @@ function lvIcon(st){
   i.title = LV_STATUS[st] ? LV_STATUS[st].text : st;
   return i;
 }
-function lvZeile(key, icon, titel, ms, aufklapp, extraKlasse){
+function lvZeile(key, icon, titel, ms, aufklapp, extraKlasse, unter){
   const offen = lv.offen.has(key);
   const z = dzEl("div", "lv-zeile" + (offen ? " lv-offen" : "") + (extraKlasse ? " " + extraKlasse : ""));
   const kopf = dzEl("button", "lv-zeile-kopf");
   kopf.type = "button"; kopf.setAttribute("aria-expanded", offen ? "true" : "false");
   kopf.appendChild(icon);
-  kopf.appendChild(dzEl("span", "lv-zeile-titel", titel));
-  kopf.appendChild(dzEl("span", "lv-zeile-zeit", lvUhr(ms)));
+  if (unter == null){
+    kopf.appendChild(dzEl("span", "lv-zeile-titel", titel));
+    kopf.appendChild(dzEl("span", "lv-zeile-zeit", lvUhr(ms)));
+  } else {                                             // wartende Zeilen: Titel, darunter Name und Datum
+    const m = dzEl("span", "lv-w-mitte");
+    m.appendChild(dzEl("span", "lv-zeile-titel", titel));
+    if (unter) m.appendChild(dzEl("span", "lv-w-unter", unter));
+    kopf.appendChild(m);
+  }
   kopf.onclick = () => { if (lv.offen.has(key)) lv.offen.delete(key); else lv.offen.add(key); lv.sigListe = ""; lvRender(); };
   z.appendChild(kopf);
   if (offen){ const inn = aufklapp(); if (inn) z.appendChild(inn); }
   return z;
 }
-function lvAufgabeZeile(x){
+function lvWarteGruppe(box, id, titel, liste, zahl, zusatz){
+  if (!liste.length) return;
+  const heute = lvHeute(), g = dzEl("div", "lv-w-gruppe lv-w-" + id), kopf = dzEl("div", "lv-w-kopf");
+  if (zahl != null) kopf.appendChild(dzEl("span", "lv-w-zahl", String(zahl)));
+  kopf.appendChild(dzEl("span", "lv-w-titel", titel));
+  if (zusatz) kopf.appendChild(dzEl("span", "lv-zus", zusatz));
+  g.appendChild(kopf);
+  const l = dzEl("div", "lv-liste");
+  let rang = -1;
+  liste.forEach(x => {
+    if (x.w.rang !== rang){ rang = x.w.rang; l.appendChild(dzEl("div", "lv-w-wann lv-w-wann-" + rang, LV_WANN[rang])); }
+    const wann = lvWannText(x, heute);
+    l.appendChild(lvAufgabeZeile(x, (x.auf ? "auf " + x.auf + (wann ? " · " : "") : "") + wann));
+  });
+  g.appendChild(l);
+  box.appendChild(g);
+}
+function lvAufgabeZeile(x, unter){
   const titel = String(x.a.thema || x.a.chat || "Chat");
-  return lvZeile("a:" + x.id, lvIcon(x.st), titel, x.ms, () => {
+  const stText = x.auf ? "wartet auf " + x.auf : (LV_STATUS[x.st] || {}).text || x.st;
+  const ic = lvIcon(x.st);
+  if (x.auf){ ic.className = "lv-ic lv-ic-andere"; ic.setAttribute("aria-label", stText); ic.title = stText; }
+  return lvZeile("a:" + x.id, ic, titel, x.ms, () => {
     const d = dzEl("div", "lv-zeile-mehr");
-    d.appendChild(dzEl("div", "lv-zeile-stand", x.a.stand ? String(x.a.stand) : (LV_STATUS[x.st] || {}).text || ""));
-    const meta = [LV_STATUS[x.st] ? LV_STATUS[x.st].text : x.st];
+    d.appendChild(dzEl("div", "lv-zeile-stand", x.a.stand ? String(x.a.stand) : stText));
+    const meta = [stText];
     if (x.a.chat && x.a.chat !== x.a.thema) meta.push(String(x.a.chat));
     meta.push("Stand " + lvZeit(x.ms));
     d.appendChild(dzEl("div", "lv-zeile-meta", meta.join(" · ")));
     const dateien = (lvSt.alle || []).filter(e => e.aufgabe && e.aufgabe === x.id);
     if (dateien.length) d.appendChild(lvStDateiListe(dateien));
     return d;
-  }, "lv-z-" + x.st);
+  }, "lv-z-" + (x.auf ? "andere" : x.st), unter);
 }
 function lvErgebnisZeile(it){
   const ms = lvMs(it.ts), neu = lv.grenze > 0 && ms > lv.grenze;
@@ -313,14 +383,16 @@ function lvErgebnisZeile(it){
 }
 function lvRenderAufgaben(box, l){
   dzClear(box);
+  // Die grosse Zahl zaehlt nur, was jetzt dran ist: nicht "auf andere", und Geparktes steht daneben als "erst spaeter".
+  const spaeter = l.ich.filter(x => x.w.geparkt).length, jetzt = l.ich.length - spaeter;
+  lvWarteGruppe(box, "ich", jetzt === 1 ? "wartet auf dich" : "warten auf dich", l.ich, jetzt,
+                spaeter ? "+ " + spaeter + " erst später" : "");
+  if (!l.ich.length) box.appendChild(dzEl("div", "lv-w-nichts", "Nichts wartet auf dich."));
+  lvWarteGruppe(box, "andere", "Du wartest auf andere", l.andere, null, "");
   const kopf = dzEl("div", "lv-sect-kopf");
   kopf.appendChild(dzEl("span", "dz-sect", "Aufgaben"));
-  const n = { wartet: 0, laeuft: 0 };
-  l.aufAkt.forEach(x => { if (n[x.st] != null) n[x.st]++; });
-  const zus = [];
-  if (n.wartet) zus.push(n.wartet + (n.wartet === 1 ? " wartet" : " warten") + " auf dich");
-  if (n.laeuft) zus.push(n.laeuft + (n.laeuft === 1 ? " läuft" : " laufen"));
-  if (zus.length) kopf.appendChild(dzEl("span", "lv-zus", zus.join(" · ")));
+  const n = l.aufAkt.filter(x => x.st === "laeuft").length;
+  if (n) kopf.appendChild(dzEl("span", "lv-zus", n + (n === 1 ? " läuft" : " laufen")));
   box.appendChild(kopf);
   if (!l.aufAkt.length){ box.appendChild(dzEl("div", "dz-leer lv-klein", "Gerade nichts in den letzten 4 Stunden.")); return; }
   const liste = dzEl("div", "lv-liste");
@@ -752,6 +824,12 @@ function lvDemoDaten(){
   LV_DEMO.live = { geaendert: iso(jetzt - 4 * 60e3),
     aufgaben: {
       "demo-1": { thema: "Reel-Decoding", chat: "Reel-Decoding Serie 7", status: "wartet", stand: "Serie 7 ist fertig – kurz drüberschauen?", ts: iso(jetzt - 12 * 60e3) },
+      "demo-6": { thema: "Angebot freigeben", status: "wartet", stand: "Passt der Text so?", bis: tag(-2), ts: iso(jetzt - 50 * 3600e3) },
+      "demo-7": { thema: "Bestellung abschicken", status: "wartet", stand: "Korb ist voll, du bestellst.", bis: tag(0), ts: iso(jetzt - 9 * 3600e3) },
+      "demo-8": { thema: "Skripte für die nächste Runde durchgehen und danach dein Go geben", status: "wartet", stand: "Zehn Skripte liegen bereit.", bis: tag(6), bis_ca: true, ts: iso(jetzt - 8 * 3600e3) },
+      "demo-9": { thema: "Zusatztreiber installieren", status: "wartet", stand: "Erst nächste Woche dran.", ab: tag(7), ts: iso(jetzt - 7 * 3600e3) },
+      "demo-10": { thema: "Rückmeldung zum Angebot", status: "wartet", auf: "Erika Muster", seit: tag(-1), nachhaken: tag(3), stand: "Nachricht ist raus.", ts: iso(jetzt - 7 * 3600e3) },
+      "demo-11": { thema: "Entscheidung zur Richtung", status: "wartet", auf: "Max", seit: tag(-4), stand: "Bewusst nicht drängen.", ts: iso(jetzt - 7 * 3600e3) },
       "demo-2": { thema: "Endvideos rendern", chat: "exasync-posts", status: "laeuft", stand: "3 von 5 Videos sind gerendert.", ts: iso(jetzt - 3 * 60e3) },
       "demo-3": { thema: "Trainingsplan", chat: "jefit-plan", status: "fertig", stand: "Neuer Plan ist aktiv.", ts: iso(jetzt - 5 * 3600e3) },
       "demo-5": { thema: "Render-Lauf", chat: "PC-Brücke", status: "fehler", stand: "Fehler (Exit 1) – Details in der Ergebnisdatei.", ts: iso(jetzt - 40 * 60e3) },

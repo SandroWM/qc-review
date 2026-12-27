@@ -7,8 +7,10 @@
    Eintraege OHNE Frage kommen nie nach oben; sie stehen bei ihrer Aufgabe und unter "Alle Dateien".
    "zeigen"/"springen" ("Zeig mir …") blendet einen Eintrag ohne Frage 15 Minuten ein, er zaehlt nicht als Entscheidung.
 
-   Jeder Eintrag hat eine feste Nummer je Projekt (M1, M2 …), einen Stand (offen | freigegeben | aendern + Notiz)
-   und alle Fassungen (neue Fassung ersetzt die alte, die alte bleibt im Verlauf).
+   Jeder Eintrag hat eine feste Nummer (M1, M2 …; seit 27.12.2026 fortlaufend ueber alle Projekte), einen Stand
+   (offen | freigegeben | aendern + Notiz) und alle Fassungen (neue Fassung ersetzt die alte, die alte bleibt im Verlauf).
+   Projekt: angegeben, sonst aus Nummer, Datei, Bereich oder Aufgabe (clStProjektFuer_), nie mehr "das zuletzt benutzte".
+   Kennzeichen auf der Seite ist der Bereich; das Projekt steht dort nur, wenn es eine Nummer zweimal gibt (Altbestand M1, M2).
 
    Steuerung = Befehlsdateien im Drive-Ordner "Claude Code/PC-Bruecke/Live/" (die Claude-App legt einfach eine
    Datei an; PC-Sitzungen per claude_live.py stapel …). Das Backend liest neue Dateien in der Cloud (kein PC
@@ -90,11 +92,49 @@ function clStProjekt_(st, name){
   if (!st.projekte[n]) st.projekte[n] = { naechste: 1, schluessel: {}, eintraege: {} };
   return { name: n, p: st.projekte[n] };
 }
-// Projekt wechseln = anderer Nummernkreis fuer neue Eintraege. Offene Entscheidungen anderer Projekte bleiben oben stehen.
+// Projekt wechseln. Offene Entscheidungen anderer Projekte bleiben oben stehen.
 function clStWechsel_(st, name){
   var pr = clStProjekt_(st, name);
   st.projekt = pr.name;
   return pr;
+}
+// Neue Nummern laufen ueber alle Projekte weiter: "M28" gibt es im Anruf nur einmal.
+function clStNaechste_(st){
+  var hoch = 0;
+  Object.keys(st.projekte || {}).forEach(function(pn){
+    var P = st.projekte[pn];
+    hoch = Math.max(hoch, (Number(P.naechste) || 1) - 1);
+    Object.keys(P.eintraege || {}).forEach(function(nr){ var m = /^M(\d+)$/.exec(nr); if (m) hoch = Math.max(hoch, Number(m[1])); });
+  });
+  return hoch + 1;
+}
+// Steht eine Nummer oder Datei in mehreren Projekten: das Projekt, in dem sich zuletzt etwas getan hat.
+function clStJuengstes_(st, namen, nrVon){
+  var best = "", ts = "";
+  namen.forEach(function(pn){
+    var e = (st.projekte[pn].eintraege || {})[nrVon(st.projekte[pn])];
+    if (!e) return;
+    var f = e.fassungen[e.fassungen.length - 1] || {}, t = [e.angelegt, e.stand_ts, f.ts].map(function(x){ return String(x || ""); }).sort().pop();
+    if (!best || t > ts){ best = pn; ts = t; }
+  });
+  return best;
+}
+// Projekt fuer einen Eintrag ohne Angabe (27.12.2026). Frueher das zuletzt benutzte: so stand "Exasync fuer Bodo" an Karten zu
+// Bewerbung und Einkauf. Jetzt der Reihe nach: Nummer oder Datei gibt es schon -> dort; Bereich -> wo die meisten Karten dieses
+// Bereichs stehen, sonst heisst das Projekt wie der Bereich; Aufgabe -> wie ihre neueste Karte; nichts bekannt -> "Allgemein".
+function clStProjektFuer_(st, nr, schluessel, bereich, aufgabe){
+  var pn = Object.keys(st.projekte || {}), klein = function(s, n){ return clKurz_(String(s == null ? "" : s).trim(), n).toLowerCase(); };
+  if (nr){ var z = clStFinde_(st, nr, ""); if (!z.fehler) return z.projekt; }
+  var da = clStJuengstes_(st, pn, function(P){ return (P.schluessel || {})[schluessel]; });
+  if (da) return da;
+  var ber = klein(bereich, 40), auf = klein(aufgabe, 80), meiste = 0, best = "", ts = "";
+  pn.forEach(function(n){
+    var E = st.projekte[n].eintraege || {}, treffer = Object.keys(E).filter(function(k){ return ber ? klein(E[k].bereich, 40) === ber : auf && klein(E[k].aufgabe, 80) === auf; });
+    if (!treffer.length) return;
+    var neu = treffer.map(function(k){ return String(E[k].angelegt || ""); }).sort().pop(), zahl = ber ? treffer.length : 1;
+    if (zahl > meiste || (zahl === meiste && neu > ts)){ meiste = zahl; best = n; ts = neu; }
+  });
+  return best || clKurz_(String(bereich == null ? "" : bereich).trim(), 40) || "Allgemein";
 }
 function clStStand_(v){
   var w = String(v || "").trim().toLowerCase().replace("ä", "ae");
@@ -140,7 +180,7 @@ function clStAusblenden_(st, projekt, nr){
 }
 function clStSprungSeq_(st){ st.sprung_seq = Math.max(Number(st.sprung_seq) || 0, st.sprung ? Number(st.sprung.seq) || 0 : 0); }
 
-// Eintrag zu einer Nummer. Ohne Projektangabe gilt der, den Sandro gerade sieht, sonst der im aktiven Projekt.
+// Eintrag zu einer Nummer. Ohne Projektangabe gilt der, den Sandro gerade sieht, sonst der mit der juengsten Aenderung.
 function clStFinde_(st, nr, projekt){
   var alle = Object.keys(st.projekte || {}).filter(function(pn){ return (st.projekte[pn].eintraege || {})[nr]; }), z = "";
   if (projekt){
@@ -152,7 +192,7 @@ function clStFinde_(st, nr, projekt){
       return clStOben_(st.projekte[pn].eintraege[nr]) || gez.some(function(x){ return x.projekt === pn && x.nr === nr; });
     });
     if (sicht.length > 1) return { fehler: nr + " steht zweimal oben (" + sicht.join(", ") + "). Bitte projekt dazuschreiben." };
-    z = sicht[0] || (alle.indexOf(st.projekt) >= 0 ? st.projekt : alle[0]);
+    z = sicht[0] || clStJuengstes_(st, alle, function(){ return nr; });
   } else z = alle[0] || "";
   if (!z) return { fehler: nr + " gibt es " + (projekt ? "im Projekt „" + projekt + "“ " : "") + "nicht." };
   return { projekt: z, p: st.projekte[z], e: st.projekte[z].eintraege[nr] };
@@ -334,9 +374,9 @@ function clStBefehl_(st, b, datei){
         var tt = clKurz_(x.titel || x.stapeltitel || "Datei fehlt", 120);
         inh = { typ: "text", ts: new Date().toISOString(), medien: [], titel: tt, text: "Die Datei dazu fehlt: " + inh.fehler, schluessel: "t:" + tt + "|fehlt" };
       }
-      pr = clStWechsel_(st, x.projekt || b.projekt || st.projekt);
-      var P = pr.p, nr = clStNr_(x.nr) || P.schluessel[inh.schluessel] || "";
-      if (!nr){ while (P.eintraege["M" + P.naechste]) P.naechste++; nr = "M" + P.naechste; P.naechste++; }
+      var bx = x.bereich !== undefined ? x.bereich : b.bereich;          // 26.12.: Bereich je Eintrag (Wuensche Management, Einkauf …)
+      pr = clStWechsel_(st, x.projekt || b.projekt || clStProjektFuer_(st, clStNr_(x.nr), inh.schluessel, bx, x.aufgabe || b.aufgabe));
+      var P = pr.p, nr = clStNr_(x.nr) || P.schluessel[inh.schluessel] || "M" + clStNaechste_(st);
       var m = /^M(\d+)$/.exec(nr); if (m && Number(m[1]) >= P.naechste) P.naechste = Number(m[1]) + 1;
       var e = P.eintraege[nr], neu = false;
       if (!e){
@@ -349,7 +389,6 @@ function clStBefehl_(st, b, datei){
       if (x.aufgabe || b.aufgabe) e.aufgabe = clKurz_(x.aufgabe || b.aufgabe, 80);
       e.titel = inh.titel || e.titel || "";
       if (x.stapeltitel || b.stapeltitel) e.stapeltitel = clKurz_(x.stapeltitel || b.stapeltitel, 120);
-      var bx = x.bereich !== undefined ? x.bereich : b.bereich;          // 26.12.: Bereich je Eintrag (Wuensche Management, Einkauf …)
       if (bx !== undefined && bx !== null) e.bereich = clKurz_(String(bx).trim(), 40);
       P.schluessel[inh.schluessel] = nr;
       clStFrageSetzen_(st, e, ff, neu, inh.ts, datei);  // nur mit Frage nach oben
@@ -362,7 +401,7 @@ function clStBefehl_(st, b, datei){
   if (!nrn.length){ clStMeldung_(st, datei, befehl + ": Nummer fehlt (nr: \"M3\")."); return; }
   var zeig = [];
   nrn.forEach(function(nr){
-    var z = clStFinde_(st, nr, b.projekt), e = z.e;
+    var z = clStFinde_(st, nr, befehl === "projekt" ? b.von : b.projekt), e = z.e;
     if (z.fehler){ clStMeldung_(st, datei, befehl + ": " + z.fehler); return; }
     var jetzt = new Date().toISOString(), hier = { projekt: z.projekt, nr: nr }, fragen = clStFrageFelder_(b, null);
     if (befehl === "ersetzen"){
@@ -397,6 +436,20 @@ function clStBefehl_(st, b, datei){
       e.stapeltitel = t;
     } else if (befehl === "bereich"){               // 26.12.: Kennzeichnung oben rechts; leer = keine (statt falsch)
       e.bereich = clKurz_(String(b.bereich || b.titel || "").trim(), 40);
+    } else if (befehl === "projekt"){               // 27.12.: umhaengen; Nummer, Frage, Frist, Stand und Fassungen bleiben
+      var ziel = clKurz_(String(b.projekt || b.nach || "").trim(), 60);
+      if (!ziel){ clStMeldung_(st, datei, "projekt " + nr + ": Zielprojekt fehlt (Feld projekt)."); return; }
+      if (ziel === z.projekt) return;
+      if (((st.projekte[ziel] || {}).eintraege || {})[nr]){ clStMeldung_(st, datei, "projekt " + nr + ": Die Nummer gibt es in „" + ziel + "“ schon."); return; }
+      var Z = clStProjekt_(st, ziel).p, zahl = /^M(\d+)$/.exec(nr);
+      Z.eintraege[nr] = e; delete z.p.eintraege[nr];
+      Object.keys(z.p.schluessel || {}).forEach(function(k){
+        if (z.p.schluessel[k] !== nr) return;
+        if (!Z.schluessel[k]) Z.schluessel[k] = nr;
+        delete z.p.schluessel[k];
+      });
+      if (zahl) Z.naechste = Math.max(Z.naechste, Number(zahl[1]) + 1);
+      [st.sprung].concat((st.gezeigt || {}).liste || []).forEach(function(x){ if (x && x.nr === nr && x.projekt === z.projekt) x.projekt = ziel; });
     } else if (befehl === "springen") zeig.push(hier);
     else clStMeldung_(st, datei, "Unbekannter Befehl „" + clKurz_(befehl, 20) + "“.");
   });

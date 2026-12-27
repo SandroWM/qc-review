@@ -52,7 +52,7 @@ function lvStHin(){
 }
 
 /* ---------- Was steht oben? ---------- */
-function lvStId(e){ return e.projekt + "|" + e.nr; }           // Nummern gelten je Projekt
+function lvStId(e){ return e.projekt + "|" + e.nr; }           // neue Nummern sind eindeutig, M1 und M2 gibt es im Altbestand zweimal
 function lvStSprungNr(S){ return S && S.sprung ? Number(S.sprung.seq) || 0 : 0; }
 function lvStOben(S){                                         // Entscheidungen (nur mit Frage), dahinter Gezeigtes
   const zu = lvSt.zu.seq === lvStSprungNr(S) ? lvSt.zu.ids : [];
@@ -112,7 +112,9 @@ function lvStUebernehmen(S){
       if (i >= 0){ lvSt.liste = neu; lvStGehe(i, 0); lvSt.hin = true; return; }
     }
   }
-  const akt = lvSt.akt, i = akt ? neu.findIndex(p => lvStGleich(p, akt)) : -1;
+  const akt = lvSt.akt;
+  let i = akt ? neu.findIndex(p => lvStGleich(p, akt)) : -1;
+  if (akt && i < 0) i = neu.findIndex(p => p.e.v === akt.e.v && p.teil === akt.teil);   // in ein anderes Projekt umgehaengt: dieselbe Karte
   lvSt.liste = neu;
   if (!akt || (still && (i < 0 || !lvSt.idx))){                // nichts offen oder gerade erst geoeffnet: das Dringendste
     lvSt.idx = 0; lvSt.akt = neu[0] || null; lvSt.pinned = lvSt.raus = false; lvSt.hinweis = "";
@@ -557,7 +559,8 @@ function lvStAlleDateien(box){
 }
 // Liste der Eintraege mit allen Fassungen + Drive-Links, neueste zuerst
 function lvStDateiListe(eintraege){
-  const w = dzEl("div", "lvs-dateien"), mehrere = new Set(eintraege.map(e => e.projekt)).size > 1;
+  const w = dzEl("div", "lvs-dateien"), zahl = {};
+  eintraege.forEach(e => { zahl[e.nr] = (zahl[e.nr] || 0) + 1; });
   eintraege.slice().sort((a, b) => lvStNeuste(b) - lvStNeuste(a)).forEach(e => {
     const z = dzEl("div", "lvs-datei");
     const k = dzEl("div", "lvs-datei-kopf");
@@ -568,7 +571,7 @@ function lvStDateiListe(eintraege){
     z.appendChild(k);
     if (e.frage) z.appendChild(dzEl("div", "lvs-datei-frage", "Frage: " + e.frage + (fertig ? "" : oben ? " (steht oben)" : e.auf ? " (liegt bei " + e.auf + ")" : " (noch offen, aber herausgenommen)")));
     const info = [];
-    if (mehrere) info.push("Projekt " + e.projekt);
+    if (zahl[e.nr] > 1) info.push("Projekt " + e.projekt);      // Kennzeichen ist der Bereich; das Projekt nur, wenn es die Nummer zweimal gibt
     if (e.bereich) info.push(e.bereich);
     if (e.intern) info.push(e.intern);
     if (e.notiz) info.push("Notiz: " + e.notiz);

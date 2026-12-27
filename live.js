@@ -1,19 +1,20 @@
 /* Claude Live + Entscheidungs-Journal — admin-only Erweiterung der App (2026-12-21, kompakt + live 2026-12-22).
-   Claude Live (#live), von oben nach unten:
-     1. Live-Flaeche: was Claude gerade zeigt (Video, Bild, Link, Tabelle, Text). Gesteuert ueber die neueste
-        Datei in Drive "Claude Code/PC-Bruecke/Live/" (Backend cl_puls, alle 3 s solange sichtbar).
-        Videos laufen direkt in der Seite: sofort stumm (iPhone erlaubt nur stummes Autoplay), Tipp = Ton an.
-     2. "Wartet auf dich" (nur diese Gruppe zaehlt in der grossen Zahl) und "Du wartest auf andere" (Feld auf = Name),
-        beide nach Datum: ueberfaellig, heute, naechste 7 Tage, spaeter, ohne Datum (27.12.2026).
-     2b. Aufgaben: eine schmale Zeile je Aufgabe (Ladekreis = laeuft, gruener Haken = fertig, Ausrufezeichen =
-        wartet auf Sandro, rotes Kreuz = Fehler); Antippen klappt den Stand auf.
-     3. Ergebnisse der letzten 4 Stunden, ebenfalls kompakt; Antippen zeigt das ganze Ergebnis.
-     4. "Verlauf": alles Aeltere (nichts wird geloescht).
-   Laufende Aufgaben stehen immer oben, egal wie alt.
+   Claude Live (#live), von oben nach unten (Reihenfolge von Sandro, 27.12.2026):
+     1. "Aufgaben": was gerade laeuft (dazu Fehler und Pausiertes der letzten 4 Stunden), schmale Zeilen; die ersten
+        fuenf sofort, der Rest per Knopf, damit "warten auf dich" ohne langes Scrollen sichtbar bleibt.
+     2. "warten auf dich" (nur diese Gruppe zaehlt in der grossen Zahl), dann "Du wartest auf andere" (Feld auf = Name),
+        beide nach Datum: ueberfaellig, heute, naechste 7 Tage, spaeter, ohne Datum.
+     3. "Erledigt": fertige Aufgaben der letzten 4 Stunden, die neuesten drei, der Rest per Knopf.
+     4. "Videos und Dateien": der Review-Stapel (live_stapel.js, Backend cl_puls, alle 3 s solange sichtbar).
+        Ein Video startet stumm, sobald es im Bild ist (iPhone erlaubt nur stummes Autoplay), Tipp = Ton an.
+     5. Ergebnisse der letzten 4 Stunden, ebenfalls kompakt; Antippen zeigt das ganze Ergebnis.
+     6. "Verlauf": alles Aeltere (nichts wird geloescht).
+   Jede Zeile: Ladekreis = laeuft, gruener Haken = fertig, Ausrufezeichen = wartet auf Sandro, rotes Kreuz = Fehler;
+   Antippen klappt den Stand auf.
    Backend: backend/claudelive.gs (cl_get / cl_media / ej_*) + backend/claudelive_flaeche.gs (cl_puls / cl_datei).
    XSS-Politik der App gilt: Inhalte NUR via textContent (dzEl), Links nur https, Medien als Blob-URL. */
 
-const LV = { PULS_MS: 3000, REFRESH_MS: 30000, FENSTER_MS: 4 * 3600e3, VERLAUF_START: 40, MEDIEN_PARALLEL: 2, TEILE_PARALLEL: 4 };
+const LV = { PULS_MS: 3000, REFRESH_MS: 30000, FENSTER_MS: 4 * 3600e3, VERLAUF_START: 40, LAUF_START: 5, FERTIG_START: 3, MEDIEN_PARALLEL: 2, TEILE_PARALLEL: 4 };
 const LV_STATUS = {
   wartet:   { text: "wartet auf dich", rang: 0 },
   fehler:   { text: "Fehler",          rang: 1 },
@@ -24,7 +25,7 @@ const LV_STATUS = {
 const EJ_ERGEBNIS = { ja: "aufgegangen", nein: "nicht aufgegangen", teilweise: "teilweise aufgegangen" };
 
 const lv = { daten: null, timer: null, puls: null, hooked: false, laedt: false, pulst: false, fehler: "", geladen: 0,
-             grenze: 0, verlauf: false, verlaufAlle: false, offen: new Set(), medien: new Map(), fertig: new Map(),
+             grenze: 0, verlauf: false, verlaufAlle: false, offen: new Set(), mehr: new Set(), medien: new Map(), fertig: new Map(),
              warte: [], aktiv: 0, beob: null, fl: null, flSig: "", flFehler: "", pulsOk: 0, clStand: 0,
              dateien: new Map(), sigListe: "" };
 const ej = { daten: null, laedt: false, sendet: "", fehler: "", offen: {}, entwurf: {}, fokus: "", zuletzt: null };
@@ -140,8 +141,8 @@ function lvGeruest(v){
   let g = $("lv-kopf");
   if (g && v.contains(g)) return;
   dzClear(v);
-  [["div", "lv-kopf"], ["section", "lv-stapel"], ["div", "lv-hinweis"], ["section", "lv-aufgaben"],
-   ["section", "lv-ergebnisse"], ["section", "lv-verlauf"]].forEach(([tag, id]) => {
+  [["div", "lv-kopf"], ["section", "lv-laeuft"], ["section", "lv-aufgaben"], ["section", "lv-fertig"], ["div", "lv-hinweis"],
+   ["section", "lv-stapel"], ["section", "lv-ergebnisse"], ["section", "lv-verlauf"]].forEach(([tag, id]) => {
     const e = dzEl(tag, id + "-box"); e.id = id; v.appendChild(e);
   });
   lv.sigListe = ""; lvSt.gebaut = "";
@@ -166,11 +167,13 @@ function lvRender(){
   lvRenderHinweis($("lv-hinweis"), d);
   // Listen nur neu bauen, wenn sich etwas geaendert hat (sonst springt die Seite / klappt zu)
   const sig = JSON.stringify([d.aufgaben, d.ausblenden, (d.feed || []).map(f => f.id + f.ts), lv.verlauf, lv.verlaufAlle,
-                              Array.from(lv.offen), Math.floor(Date.now() / 60000), lvSt.alleSig]);
+                              Array.from(lv.offen), Array.from(lv.mehr), Math.floor(Date.now() / 60000), lvSt.alleSig]);
   if (sig === lv.sigListe) return;
   lv.sigListe = sig;
   const l = lvSortieren(d);
+  lvRenderLaufend($("lv-laeuft"), l);
   lvRenderAufgaben($("lv-aufgaben"), l);
+  lvRenderFertig($("lv-fertig"), l);
   lvRenderErgebnisse($("lv-ergebnisse"), l);
   lvRenderVerlauf($("lv-verlauf"), l);
 }
@@ -275,8 +278,10 @@ function lvSortieren(d){
   alle.sort((x, y) => (immer(y) - immer(x)) || (immer(x) && (LV_STATUS[x.st].rang - LV_STATUS[y.st].rang)) || (y.ms - x.ms));
   const feed = (d.feed || []).filter(it => it && typeof it === "object").sort((a, b) => lvMs(b.ts) - lvMs(a.ts));
   const fAkt = feed.filter(it => (jetzt - lvMs(it.ts)) <= LV.FENSTER_MS);
+  const akt = alle.filter(x => x.st !== "wartet" && aktuell(x));
   return { ich: warten.filter(x => !x.auf), andere: warten.filter(x => x.auf),
-           aufAkt: alle.filter(x => x.st !== "wartet" && aktuell(x)), aufAlt: alle.filter(x => !aktuell(x)),
+           lauf: akt.filter(x => x.st !== "fertig").sort((x, y) => (LV_STATUS[x.st].rang - LV_STATUS[y.st].rang) || (y.ms - x.ms)),
+           fertig: akt.filter(x => x.st === "fertig"), aufAlt: alle.filter(x => !aktuell(x)),
            feedAkt: fAkt, feedAlt: feed.slice(fAkt.length), feedGesamt: d.feed_gesamt || feed.length };
 }
 /* ---------- Warten: Datum und Gruppen (27.12.2026) ---------- */
@@ -381,6 +386,32 @@ function lvErgebnisZeile(it){
   ic.setAttribute("aria-label", neu ? "neues Ergebnis" : "Ergebnis");
   return lvZeile("f:" + it.id, ic, String(it.titel || "Ergebnis"), ms, () => lvKarte(it), neu ? "lv-z-neu" : "");
 }
+// Kurze Liste: die ersten "start" Zeilen, der Rest hinter einem Knopf (eine einzelne Restzeile wird nicht versteckt)
+function lvKurzListe(box, key, zeilen, start, klasse){
+  const auf = lv.mehr.has(key), kurz = zeilen.length > start + 1;
+  const l = dzEl("div", "lv-liste" + (klasse ? " " + klasse : ""));
+  (kurz && !auf ? zeilen.slice(0, start) : zeilen).forEach(x => l.appendChild(lvAufgabeZeile(x)));
+  box.appendChild(l);
+  if (!kurz) return;
+  const b = dzEl("button", "lv-verlauf-knopf", auf ? "▾ Weniger zeigen" : "▸ " + (zeilen.length - start) + " weitere zeigen");
+  b.type = "button"; b.setAttribute("aria-expanded", auf ? "true" : "false");
+  b.onclick = () => { if (auf) lv.mehr.delete(key); else lv.mehr.add(key); lv.sigListe = ""; lvRender(); };
+  box.appendChild(b);
+}
+function lvRenderLaufend(box, l){
+  dzClear(box);
+  const n = st => l.lauf.filter(x => x.st === st).length, zus = [];
+  if (n("laeuft")) zus.push(n("laeuft") + (n("laeuft") === 1 ? " läuft" : " laufen"));
+  if (n("fehler")) zus.push(n("fehler") + " mit Fehler");
+  if (n("pausiert")) zus.push(n("pausiert") + " pausiert");
+  const kopf = dzEl("div", "lv-sect-kopf");
+  kopf.appendChild(dzEl("span", "dz-sect", "Aufgaben"));
+  kopf.appendChild(dzEl("span", "lv-zus", zus.join(" · ") || "gerade läuft nichts"));
+  box.appendChild(kopf);
+  // Am breiten Bildschirm stehen die Zeilen zweispaltig, da passt das Doppelte in dieselbe Hoehe.
+  const breit = document.documentElement.classList.contains("pc-breit") && window.innerWidth >= 900;
+  if (l.lauf.length) lvKurzListe(box, "lauf", l.lauf, LV.LAUF_START * (breit ? 2 : 1), "lv-lauf");
+}
 function lvRenderAufgaben(box, l){
   dzClear(box);
   // Die grosse Zahl zaehlt nur, was jetzt dran ist: nicht "auf andere", und Geparktes steht daneben als "erst spaeter".
@@ -389,15 +420,16 @@ function lvRenderAufgaben(box, l){
                 spaeter ? "+ " + spaeter + " erst später" : "");
   if (!l.ich.length) box.appendChild(dzEl("div", "lv-w-nichts", "Nichts wartet auf dich."));
   lvWarteGruppe(box, "andere", "Du wartest auf andere", l.andere, null, "");
+}
+function lvRenderFertig(box, l){
+  dzClear(box);
+  box.hidden = !l.fertig.length;
+  if (!l.fertig.length) return;
   const kopf = dzEl("div", "lv-sect-kopf");
-  kopf.appendChild(dzEl("span", "dz-sect", "Aufgaben"));
-  const n = l.aufAkt.filter(x => x.st === "laeuft").length;
-  if (n) kopf.appendChild(dzEl("span", "lv-zus", n + (n === 1 ? " läuft" : " laufen")));
+  kopf.appendChild(dzEl("span", "dz-sect", "Erledigt"));
+  kopf.appendChild(dzEl("span", "lv-zus", "letzte 4 Stunden"));
   box.appendChild(kopf);
-  if (!l.aufAkt.length){ box.appendChild(dzEl("div", "dz-leer lv-klein", "Gerade nichts in den letzten 4 Stunden.")); return; }
-  const liste = dzEl("div", "lv-liste");
-  l.aufAkt.forEach(x => liste.appendChild(lvAufgabeZeile(x)));
-  box.appendChild(liste);
+  lvKurzListe(box, "fertig", l.fertig, LV.FERTIG_START, "");
 }
 function lvRenderErgebnisse(box, l){
   dzClear(box);

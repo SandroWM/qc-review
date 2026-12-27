@@ -249,6 +249,13 @@
 @keyframes lvsAnL{50%{transform:translateX(14px)}}
 @media (prefers-reduced-motion:reduce){ .lv-rein-r,.lv-rein-l,.lv-anschlag-r,.lv-anschlag-l,.lvs-blitz{animation:none} }
 
+/* ===== Reihenfolge 27.12.2026: Laufendes kompakt oben, Stapel darunter ===== */
+.lv-lauf .lv-zeile-kopf{min-height:36px;padding:5px 12px}
+/* Platz fuer Video/Bild schon beim Laden: nichts darunter springt, und ein Sprung in den Stapel landet richtig */
+.lv-fl-lade{min-height:62vh;justify-content:center}
+.lvs-bild.lv-laedt{min-height:62vh}
+.lvs-bild.lv-laedt .lvs-bild-inn{flex:1}
+
 /* ===== PC-Ansicht (?pc=1, Leitstand-Unterseite "Claude Live", 2026-12-26) ===== */
 html.pc-breit .lv-wrap{max-width:1500px;padding:14px 28px 60px;gap:16px}
 html.pc-breit .lv-titel{font-size:22px}
@@ -261,3 +268,8 @@ html.pc-breit .lv-fl-titel{font-size:18px}
 html.pc-breit .lv-fl-text,html.pc-breit .lvs-koerper{font-size:15px}
 html.pc-breit .lv-zeile-titel{font-size:15.5px}
 html.pc-breit .lv-zeile-stand{font-size:14.5px}
+@media (min-width:900px){
+  html.pc-breit .lv-lauf{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--border)}
+  html.pc-breit .lv-lauf .lv-zeile{border-top:0;background:var(--surface);min-width:0}
+  html.pc-breit .lv-lauf .lv-zeile:last-child:nth-child(odd){grid-column:1/-1}
+}

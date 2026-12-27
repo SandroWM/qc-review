@@ -11,7 +11,8 @@
 
 const lvSt = { server: null, liste: [], idx: 0, akt: null, pinned: false, raus: false, idxRaus: 0, hinweis: "",
                sprungSeq: -1, seq: -1, alle: [], alleSig: "", zeit: {}, anzeige: {}, gebaut: "", koerper: "",
-               standBlitz: false, richtung: 0, video: null, zeigeDateien: false, blobs: [], hooked: false, meldung: null };
+               standBlitz: false, richtung: 0, video: null, zeigeDateien: false, blobs: [], hooked: false, meldung: null,
+               hin: false, beob: null };
 
 /* ---------- Puls (alle 3 s) ---------- */
 async function lvPuls(){
@@ -31,7 +32,17 @@ async function lvPuls(){
     } else lv.flFehler = (r && r.error) || "Puls fehlgeschlagen";
   } catch(err){ lv.flFehler = lvFehlerText(err); }
   finally { lv.pulst = false; }
-  if (state.mode === "live") lvRender();
+  if (state.mode === "live"){ lvRender(); lvStHin(); }
+}
+// Der Stapel steht seit 27.12.2026 unter den Listen: "springen"/"zeigen" holt ihn deshalb auch ins Bild.
+// Sind die Listen noch nicht geladen, erst danach (sonst schieben sie ihn gleich wieder weg).
+function lvStHin(){
+  const box = $("lv-stapel");
+  if (!lvSt.hin || !box || (!lv.daten && !lv.fehler)) return;
+  lvSt.hin = false;
+  const leiste = document.querySelector(".topbar");            // klebt oben, am Handy hoeher als am PC
+  box.style.scrollMarginTop = ((leiste ? leiste.offsetHeight : 0) + 10) + "px";
+  box.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 /* ---------- Seiten: ein Eintrag = eine Seite; Bildvergleich "nacheinander" = zwei Seiten (M2a, M2b) ---------- */
@@ -57,7 +68,7 @@ function lvStUebernehmen(S){
     lvSt.sprungSeq = S.sprung.seq;
     if (!erstes || (Date.now() - Number(S.sprung.ts || 0)) < 120000){
       const i = neu.findIndex(p => p.e.nr === S.sprung.nr);
-      if (i >= 0){ lvSt.liste = neu; lvStGehe(i, 0); return; }
+      if (i >= 0){ lvSt.liste = neu; lvStGehe(i, 0); lvSt.hin = true; return; }
     }
   }
   const akt = lvSt.akt;
@@ -91,6 +102,7 @@ function lvStUebernehmen(S){
 
 /* ---------- Navigation ---------- */
 function lvStVideoAnhalten(){
+  if (lvSt.beob){ lvSt.beob.disconnect(); lvSt.beob = null; }
   const v = lvSt.video;
   if (v){
     try { if (lvSt.akt) lvSt.zeit[lvSt.akt.e.v] = v.currentTime; v.pause(); } catch(e){}
@@ -135,6 +147,9 @@ function lvStRender(){
   let karte = $("lvs-karte");
   if (!karte || !box.contains(karte)){
     dzClear(box);
+    const ueber = dzEl("div", "lv-sect-kopf");
+    ueber.appendChild(dzEl("span", "dz-sect", "Videos und Dateien"));
+    box.appendChild(ueber);
     karte = dzEl("div", "lvs-karte"); karte.id = "lvs-karte";
     const kopf = dzEl("div", "lvs-kopf"); kopf.id = "lvs-kopf";
     const hin = dzEl("div", "lvs-hinweis"); hin.id = "lvs-hinweis";
@@ -273,6 +288,16 @@ function lvStVorladen(){
   });
 }
 
+// Erster Start eines Videos erst, wenn es im Bild ist; danach haelt Scrollen nichts mehr an.
+function lvStSobaldSichtbar(el, fn){
+  if (!("IntersectionObserver" in window)){ fn(); return; }
+  const o = lvSt.beob = new IntersectionObserver(es => {
+    if (!es.some(e => e.isIntersecting)) return;
+    o.disconnect(); if (lvSt.beob === o) lvSt.beob = null;
+    fn();
+  }, { threshold: 0.2 });
+  o.observe(el);
+}
 function lvStVideo(m, v){
   const box = dzEl("div", "lv-fl-video");
   if (m.nur_link){
@@ -295,7 +320,7 @@ function lvStVideo(m, v){
       dzClear(box);
       const vid = dzEl("video", "lv-vid lv-fl-vid");
       vid.muted = true; vid.defaultMuted = true; vid.setAttribute("muted", "");
-      vid.autoplay = true; vid.playsInline = true; vid.setAttribute("playsinline", "");
+      vid.playsInline = true; vid.setAttribute("playsinline", "");
       vid.controls = true; vid.preload = "auto"; vid.src = url;
       const t = lvSt.zeit[v];
       if (t) vid.addEventListener("loadedmetadata", () => { try { if (t < vid.duration - 0.5) vid.currentTime = t; } catch(e){} }, { once: true });
@@ -307,7 +332,7 @@ function lvStVideo(m, v){
       wrap.appendChild(vid); wrap.appendChild(ton);
       box.appendChild(wrap);
       lvSt.video = vid;
-      const p = vid.play(); if (p && p.catch) p.catch(() => {});
+      lvStSobaldSichtbar(wrap, () => { vid.autoplay = true; const p = vid.play(); if (p && p.catch) p.catch(() => {}); });
     }, err => {
       if (!box.isConnected) return;
       dzClear(box);

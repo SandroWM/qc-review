@@ -47,8 +47,9 @@ Setup jetzt: `setup('EinmalAdminPasswort')` — kein Passwort mehr im Code.
   Claude-Chats am PC liefern: **Laufende Aufgaben** (wartet auf dich / läuft / pausiert / fertig + ein Satz Stand; „fertig"
   nach 24 h, alles andere nach 7 Tagen ohne Meldung ausgeblendet, per Knopf wieder sichtbar) und **Ergebnisse** (Text,
   Tabellen, Bilder, Videos, Links, Anhänge; neueste oben, „neu" seit dem letzten Besuch). Auto-Refresh alle 45 s, solange
-  die Ansicht sichtbar ist. Oben ein Hinweis, wenn im Entscheidungs-Journal etwas zu bestätigen oder ein Rückblick fällig
-  ist. **Schreibweg:** nur die Chats, über `agentic-os/collector/claude_live.py` → `os-data/claude-live.json` +
+  die Ansicht sichtbar ist. **Reihenfolge (Sandro, 27.12.2026):** laufende Aufgaben → „warten auf dich“ → „Du wartest auf
+  andere“ → Erledigt (letzte 4 Stunden) → Hinweis, wenn im Entscheidungs-Journal etwas zu bestätigen oder ein Rückblick
+  fällig ist → Videos und Dateien (Stapel) → Ergebnisse → Verlauf. **Schreibweg:** nur die Chats, über `agentic-os/collector/claude_live.py` → `os-data/claude-live.json` +
   `os-data/claude-live-media/` (Drive-for-Desktop-Sync, kein Token, kein Secret); die App liest nur.
 - **Entscheidungs-Journal** (oben im Reiter Entscheidungen, `live.js`, seit 21.12.2026) — größere Entscheidungen nach festem
   Schema: Ziel · Annahmen · Rechnung (Kosten/Nutzen/Risiko, optional Wahrscheinlichkeit) · Erfolgskriterium ·
